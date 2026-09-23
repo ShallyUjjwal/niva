@@ -4,7 +4,7 @@ import * as api from '../../lib/api';
 import * as vendorsApi from '../../lib/vendorsApi';
 import {
   ChevronRight, Star, Heart, ShoppingBag, ChevronDown, Store, MapPin,
-  Truck, Plus, Minus,
+  Truck, Plus, Minus, Wrench,
 } from 'lucide-react';
 
 // Plant product-detail page: contained gallery + strong info hierarchy on
@@ -559,41 +559,68 @@ export default function PlantDetailPage({ plantId }) {
           </button>
         </div>
 
-        {/* installation & setup (vendor staff, when available) */}
-        {installers.length > 0 && (
-          <div style={{ marginTop: 44, maxWidth: 720 }}>
-            <Accordion title="Installation & Setup">
-              <p style={{ margin: '0 0 10px', fontSize: '0.8rem' }}>
-                Certified setup staff from {plant.vendorName}.
-              </p>
-              {installers.map(inst => (
-                <div key={inst.id} style={{
-                  display: 'flex', alignItems: 'center', justifyContent: 'space-between',
-                  gap: 10, padding: '9px 0', borderTop: `1px solid ${HAIR}`,
-                }}>
-                  <div>
-                    <div style={{ fontWeight: 600, fontSize: '0.84rem', color: INK }}>{inst.name}</div>
-                    <div style={{ fontSize: '0.74rem', color: MUTED }}>
-                      {inst.experienceYears}+ yrs{inst.specialities?.length ? ` · ${inst.specialities.join(', ')}` : ''}
+        {/* services — installation staff from this vendor (when available),
+            plus a link into the existing gardener/maintenance booking flow.
+            Reuses the existing vendor_installers + services system rather
+            than a separate page. */}
+        <div style={{ marginTop: 44, maxWidth: 720 }}>
+          <Accordion title="Services" defaultOpen={installers.length > 0}>
+            {installers.length > 0 && (
+              <>
+                <p style={{ margin: '0 0 10px', fontSize: '0.8rem' }}>
+                  Certified setup staff from {plant.vendorName}.
+                </p>
+                {installers.map(inst => (
+                  <div key={inst.id} style={{
+                    display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+                    gap: 10, padding: '9px 0', borderTop: `1px solid ${HAIR}`,
+                  }}>
+                    <div>
+                      <div style={{ fontWeight: 600, fontSize: '0.84rem', color: INK }}>{inst.name}</div>
+                      <div style={{ fontSize: '0.74rem', color: MUTED }}>
+                        {inst.experienceYears}+ yrs{inst.specialities?.length ? ` · ${inst.specialities.join(', ')}` : ''}
+                      </div>
                     </div>
+                    {inst.phone && (
+                      <a
+                        href={`tel:${inst.phone}`}
+                        style={{
+                          background: 'none', border: `1px solid ${INK}`, color: INK, textDecoration: 'none',
+                          padding: '6px 14px', fontSize: '0.66rem', letterSpacing: '0.14em',
+                          textTransform: 'uppercase', fontWeight: 600,
+                        }}
+                      >
+                        Call
+                      </a>
+                    )}
                   </div>
-                  {inst.phone && (
-                    <a
-                      href={`tel:${inst.phone}`}
-                      style={{
-                        background: 'none', border: `1px solid ${INK}`, color: INK, textDecoration: 'none',
-                        padding: '6px 14px', fontSize: '0.66rem', letterSpacing: '0.14em',
-                        textTransform: 'uppercase', fontWeight: 600,
-                      }}
-                    >
-                      Call
-                    </a>
-                  )}
+                ))}
+              </>
+            )}
+            <div style={{
+              display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10,
+              padding: '9px 0', borderTop: installers.length > 0 ? `1px solid ${HAIR}` : 'none',
+            }}>
+              <div>
+                <div style={{ fontWeight: 600, fontSize: '0.84rem', color: INK }}>Gardener & Maintenance</div>
+                <div style={{ fontSize: '0.74rem', color: MUTED }}>
+                  Book planting, pruning or ongoing care for this plant.
                 </div>
-              ))}
-            </Accordion>
-          </div>
-        )}
+              </div>
+              <button
+                onClick={() => setActiveTab('services')}
+                style={{
+                  display: 'inline-flex', alignItems: 'center', gap: 6,
+                  background: 'none', border: `1px solid ${INK}`, color: INK, cursor: 'pointer',
+                  padding: '6px 14px', fontSize: '0.66rem', letterSpacing: '0.14em',
+                  textTransform: 'uppercase', fontWeight: 600, flexShrink: 0,
+                }}
+              >
+                <Wrench size={12} /> Book
+              </button>
+            </div>
+          </Accordion>
+        </div>
       </div>
 
       {/* ---------- reviews ---------- */}

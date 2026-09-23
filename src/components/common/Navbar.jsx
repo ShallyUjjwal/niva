@@ -457,19 +457,24 @@ export default function Navbar() {
             <Store size={14} /> Vendors
           </button>
 
-          <button
-            onClick={() => setActiveTab('vendor-portal')}
-            style={{
-              padding: '8px 10px',
-              borderRadius: 'var(--radius-full)',
-              fontSize: '0.85rem',
-              fontWeight: activeTab === 'vendor-portal' ? '700' : '500',
-              color: activeTab === 'vendor-portal' ? 'var(--color-forest)' : 'var(--color-charcoal)',
-              background: activeTab === 'vendor-portal' ? 'rgba(24, 58, 42, 0.08)' : 'transparent',
-            }}
-          >
-            Sell
-          </button>
+          {/* "Sell" is the vendor-portal entry point. A customer account must
+              not see it; a signed-out visitor or an existing vendor still can
+              (self-onboarding remains the only way to become a vendor). */}
+          {user?.role !== 'customer' && (
+            <button
+              onClick={() => setActiveTab('vendor-portal')}
+              style={{
+                padding: '8px 10px',
+                borderRadius: 'var(--radius-full)',
+                fontSize: '0.85rem',
+                fontWeight: activeTab === 'vendor-portal' ? '700' : '500',
+                color: activeTab === 'vendor-portal' ? 'var(--color-forest)' : 'var(--color-charcoal)',
+                background: activeTab === 'vendor-portal' ? 'rgba(24, 58, 42, 0.08)' : 'transparent',
+              }}
+            >
+              Sell
+            </button>
+          )}
 
           <button
             onClick={() => setActiveTab('community')}
@@ -515,9 +520,9 @@ export default function Navbar() {
                 padding: '8px 10px',
                 borderRadius: 'var(--radius-full)',
                 fontSize: '0.85rem',
-                fontWeight: ['seeds', 'inspo', 'services'].includes(activeTab) ? '700' : '500',
-                color: ['seeds', 'inspo', 'services'].includes(activeTab) ? 'var(--color-forest)' : 'var(--color-charcoal)',
-                background: ['seeds', 'inspo', 'services'].includes(activeTab) ? 'rgba(24, 58, 42, 0.08)' : 'transparent',
+                fontWeight: ['seeds', 'services'].includes(activeTab) ? '700' : '500',
+                color: ['seeds', 'services'].includes(activeTab) ? 'var(--color-forest)' : 'var(--color-charcoal)',
+                background: ['seeds', 'services'].includes(activeTab) ? 'rgba(24, 58, 42, 0.08)' : 'transparent',
                 display: 'flex',
                 alignItems: 'center',
                 gap: '4px',
@@ -535,9 +540,10 @@ export default function Navbar() {
                   padding: '6px', zIndex: 1200,
                 }}
               >
+                {/* Inspiration lives inside Community now (single unified
+                    destination) — no separate "Inspiration" nav entry. */}
                 {[
                   { id: 'seeds', label: 'Seeds & Pots' },
-                  { id: 'inspo', label: 'Inspiration' },
                   { id: 'services', label: 'Gardener Services' },
                 ].map(item => (
                   <button

@@ -29,7 +29,6 @@ import GardenBuilder from './components/gardenBuilder/GardenBuilder';
 import ShopView from './components/shop/ShopView';
 import SeedsView from './components/shop/SeedsView';
 import ProductDetailModal from './components/shop/ProductDetailModal';
-import InspoMasonry from './components/inspo/InspoMasonry';
 import InspoDetailModal from './components/inspo/InspoDetailModal';
 import MyGardenDashboard from './components/myGarden/MyGardenDashboard';
 import CommunityView from './components/community/CommunityView';
@@ -71,7 +70,9 @@ function CustomerViews() {
       );
     case 'shop': return <ShopView />;
     case 'seeds': return <SeedsView />;
-    case 'inspo': return <InspoMasonry />;
+    // Inspiration is folded into Community (one unified destination) —
+    // #/inspo is kept as a legacy alias so old links/bookmarks still work.
+    case 'inspo': return <CommunityView />;
     case 'builder': return <GardenBuilder />;
     case 'community': return <CommunityView />;
     case 'services': return <ServicesView />;

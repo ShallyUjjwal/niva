@@ -1,23 +1,42 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { useGarden } from '../../context/GardenContext';
 import { SOCIETIES_MOCK } from '../../data/categories';
+import { GARDEN_INSPO_LOOKBOOKS } from '../../data/mockData';
 import * as api from '../../lib/api';
 import {
   Heart, MessageCircle, Share2, Sparkles, Building, Camera, Tag,
   HelpCircle, Trophy, Send, CheckCircle2, ThumbsUp, MapPin, Plus, ArrowUpRight,
+  Bookmark, ShoppingBag,
 } from 'lucide-react';
 
 // Community = the single social home of NIVA (per IA): Community Feed
-// (stories), Inspiration (its own tab), Plant Care / Tips, Questions,
-// Discussions (society), Exchange + Challenges stay as community features.
-// Feed posts now persist to the backend (community_posts); likes and
-// comments are real and per-user. Society/Exchange/Challenges keep their
-// existing local interactions (no fabricated backend).
+// (stories), Inspiration (its own tab — also folds in the curated Garden
+// Lookbooks, so there is exactly one Inspiration destination in the app),
+// Plant Care / Tips, Questions, Discussions (society), Exchange + Challenges
+// stay as community features. Feed posts persist to the backend
+// (community_posts); likes and comments are real and per-user.
+// Society/Exchange/Challenges/Lookbooks keep their existing local
+// interactions (no fabricated backend).
+
+// Shared category filter for the unified Community + Inspiration page.
+const INSPO_CATEGORIES = ['All', 'Plants', 'Seeds', 'Pots', 'Gardens'];
+
+// Best-effort categorization from free-text tags/dimensions/style — content
+// here (posts + curated lookbooks) was never authored against a fixed
+// taxonomy, so this is a heuristic filter, not a persisted classification.
+function guessCategory(text) {
+  const t = (text || '').toLowerCase();
+  if (/\bseed|sow|germinat/.test(t)) return 'Seeds';
+  if (/\bpot|planter|terracotta/.test(t)) return 'Pots';
+  if (/\bbalcony|terrace|garden|yard|outdoor/.test(t)) return 'Gardens';
+  return 'Plants';
+}
 
 export default function CommunityView() {
-  const { currentSociety, setIsLocationModalOpen, showToast, user, setIsAuthModalOpen, setAuthModalMode, setActivePlantId } = useGarden();
+  const { currentSociety, setIsLocationModalOpen, showToast, user, setIsAuthModalOpen, setAuthModalMode, setActivePlantId, setSelectedInspoModal, wishlist, toggleWishlist } = useGarden();
 
   const [activeTabSub, setActiveTabSub] = useState('feed'); // 'feed' | 'inspiration' | 'tips' | 'society' | 'exchange' | 'qa' | 'challenges'
+  const [inspoFilter, setInspoFilter] = useState('All');
 
   // A tapped plant tag opens that species' product page. Tag text is a
   // display name ("Calathea Medallion"), so resolve it to a catalog plant
@@ -74,6 +93,8 @@ export default function CommunityView() {
   const [newPostCaption, setNewPostCaption] = useState('');
   const [newPostKind, setNewPostKind] = useState('story');
   const [postingBusy, setPostingBusy] = useState(false);
+  const [newQuestion, setNewQuestion] = useState('');
+  const [questionBusy, setQuestionBusy] = useState(false);
 
   const loadPosts = useCallback(() => {
     setLoadingPosts(true);
@@ -138,6 +159,23 @@ export default function CommunityView() {
     } catch (err) {
       showToast('Could not post', err.message, 'error');
     } finally { setPostingBusy(false); }
+  };
+
+  // Ask a Plant Doctor — posts a real "question" kind post to the same feed.
+  const submitQuestion = async (e) => {
+    e.preventDefault();
+    if (!user) return requireLogin('Asking questions');
+    const text = newQuestion.trim();
+    if (!text) return;
+    setQuestionBusy(true);
+    try {
+      const created = await api.createCommunityPost({ kind: 'question', caption: text });
+      setPosts(prev => [created, ...prev]);
+      setNewQuestion('');
+      showToast('Question Posted ❓', 'Fellow growers can now answer in the comments.');
+    } catch (err) {
+      showToast('Could not post your question', err.message, 'error');
+    } finally { setQuestionBusy(false); }
   };
 
   return (
@@ -455,15 +493,22 @@ export default function CommunityView() {
         {/* =========================================================================
             TAB 1b: INSPIRATION — content type inside Community (per IA)
            ========================================================================= */}
-        {activeTabSub === 'inspiration' && (
+        {activeTabSub === 'inspiration' && (() => {
+          const inspoPosts = posts
+            .filter(p => p.kind === 'inspiration')
+            .filter(p => inspoFilter === 'All' || guessCategory(`${p.caption} ${(p.tags || []).join(' ')}`) === inspoFilter);
+          const lookbooks = GARDEN_INSPO_LOOKBOOKS
+            .filter(item => inspoFilter === 'All' || guessCategory(`${item.dimensions} ${item.style} ${(item.plantsUsed || []).join(' ')}`) === inspoFilter);
+
+          return (
           <div>
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '22px', flexWrap: 'wrap', gap: '12px' }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '18px', flexWrap: 'wrap', gap: '12px' }}>
               <div>
                 <h3 style={{ fontFamily: 'var(--font-serif)', fontSize: '1.75rem', color: 'var(--color-forest)', margin: 0 }}>
                   Get Inspired
                 </h3>
                 <p style={{ fontSize: '0.86rem', color: 'var(--color-charcoal-muted)', marginTop: 2 }}>
-                  Balcony makeovers, shelf gardens and setups from the NIVA community.
+                  Curated garden lookbooks and real setups shared by the NIVA community — one place for every kind of plant inspiration.
                 </p>
               </div>
               <button
@@ -474,7 +519,63 @@ export default function CommunityView() {
               </button>
             </div>
 
-            {posts.filter(p => p.kind === 'inspiration').length === 0 ? (
+            {/* Category filter — shared across curated lookbooks + community inspiration posts */}
+            <div style={{ display: 'flex', gap: '8px', marginBottom: '26px', flexWrap: 'wrap' }}>
+              {INSPO_CATEGORIES.map(cat => (
+                <button
+                  key={cat}
+                  onClick={() => setInspoFilter(cat)}
+                  className={`filter-chip ${inspoFilter === cat ? 'active' : ''}`}
+                >
+                  {cat}
+                </button>
+              ))}
+            </div>
+
+            {/* Curated Garden Lookbooks — "Shop the Look" bundles */}
+            {lookbooks.length > 0 && (
+              <div style={{ marginBottom: '40px' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: '16px' }}>
+                  <Sparkles size={16} color="var(--color-terracotta)" />
+                  <h4 style={{ fontFamily: 'var(--font-serif)', fontSize: '1.15rem', color: 'var(--color-forest)', margin: 0 }}>Garden Lookbooks</h4>
+                </div>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(280px, 100%), 1fr))', gap: '20px' }}>
+                  {lookbooks.map(item => {
+                    const isSaved = wishlist.includes(item.id);
+                    return (
+                      <div key={item.id} onClick={() => setSelectedInspoModal(item)} className="card-base" style={{ cursor: 'pointer', overflow: 'hidden', position: 'relative' }}>
+                        <div style={{ position: 'relative', height: 200 }}>
+                          <img src={item.image} alt={item.title} style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} />
+                          <button
+                            onClick={(e) => { e.stopPropagation(); toggleWishlist(item.id); }}
+                            style={{ position: 'absolute', top: 10, right: 10, width: 32, height: 32, borderRadius: '50%', background: 'rgba(255,255,255,0.9)', display: 'flex', alignItems: 'center', justifyContent: 'center', boxShadow: 'var(--shadow-sm)' }}
+                          >
+                            <Bookmark size={14} color={isSaved ? '#E63946' : '#5C5C5C'} fill={isSaved ? '#E63946' : 'none'} />
+                          </button>
+                        </div>
+                        <div style={{ padding: '14px 16px' }}>
+                          <div style={{ fontSize: '0.72rem', color: 'var(--color-charcoal-light)', marginBottom: 4 }}>By {item.creator}</div>
+                          <h5 style={{ fontFamily: 'var(--font-serif)', fontSize: '1.05rem', color: 'var(--color-forest)', margin: '0 0 10px' }}>{item.title}</h5>
+                          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', paddingTop: 10, borderTop: '1px solid var(--color-border)' }}>
+                            <span style={{ fontSize: '0.95rem', fontWeight: 800, color: 'var(--color-forest)' }}>₹{item.discountedBundlePrice}</span>
+                            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: '0.76rem', fontWeight: 700, color: 'var(--color-forest)' }}>
+                              <ShoppingBag size={12} /> Shop This Look
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {/* Community-shared inspiration */}
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: '16px' }}>
+              <Camera size={16} color="var(--color-terracotta)" />
+              <h4 style={{ fontFamily: 'var(--font-serif)', fontSize: '1.15rem', color: 'var(--color-forest)', margin: 0 }}>From the Community</h4>
+            </div>
+            {inspoPosts.length === 0 ? (
               <div className="card-base" style={{ padding: '40px', textAlign: 'center', color: 'var(--color-charcoal-muted)' }}>
                 <Sparkles size={30} style={{ color: 'var(--color-forest)', marginBottom: 10 }} />
                 <p style={{ margin: '0 0 6px', fontWeight: 700, color: 'var(--color-forest)' }}>No inspiration posts yet</p>
@@ -482,7 +583,7 @@ export default function CommunityView() {
               </div>
             ) : (
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(260px, 100%), 1fr))', gap: '20px' }}>
-                {posts.filter(p => p.kind === 'inspiration').map(post => (
+                {inspoPosts.map(post => (
                   <article key={post.id} className="card-base" style={{ overflow: 'hidden', padding: 0 }}>
                     {post.imageUrl && (
                       <img src={post.imageUrl} alt={post.caption} style={{ width: '100%', height: 190, objectFit: 'cover', display: 'block' }} />
@@ -509,7 +610,8 @@ export default function CommunityView() {
               </div>
             )}
           </div>
-        )}
+          );
+        })()}
 
         {/* =========================================================================
             TAB 2: SOCIETY CLUB HUB (Spec #30)
@@ -669,7 +771,7 @@ export default function CommunityView() {
           <div style={{ display: 'flex', flexDirection: 'column', gap: '28px' }}>
             
             {/* Ask Question Form — posts into the real feed as a question */}
-            <form onSubmit={(e) => { e.preventDefault(); if (!user) { requireLogin('Asking questions'); return; } if (!newQuestion.trim()) return; handleCreatePost({ preventDefault: () => {}, }); setNewQuestion(''); }} style={{
+            <form onSubmit={submitQuestion} style={{
               background: 'var(--bg-surface)',
               borderRadius: 'var(--radius-xl)',
               padding: '28px',
@@ -698,8 +800,8 @@ export default function CommunityView() {
                     outline: 'none'
                   }}
                 />
-                <button type="submit" className="btn btn-primary">
-                  Ask Question
+                <button type="submit" className="btn btn-primary" disabled={questionBusy}>
+                  {questionBusy ? 'Posting…' : 'Ask Question'}
                 </button>
               </div>
             </form>

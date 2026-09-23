@@ -60,10 +60,6 @@ const labelStyle = {
 };
 
 const AVAILABILITY_OPTIONS = ['In Stock', 'Low Stock', 'Out of Stock'];
-const CATEGORY_OPTIONS = [
-  'Indoor Plants', 'Outdoor Plants', 'Flowering Plants', 'Succulents',
-  'Herbs', 'Trees', 'Climbers', 'Air Purifying Plants',
-];
 
 const NEXT_STATUS = {
   pending: ['accepted', 'declined'],
@@ -105,11 +101,11 @@ function StatCard({ icon: Icon, label, value, accent }) {
 }
 
 /* ---------------- Plant Form Modal ---------------- */
-function PlantFormModal({ open, onClose, onSave, initial }) {
+function PlantFormModal({ open, onClose, onSave, initial, categories }) {
   const isEdit = !!initial;
   const [form, setForm] = useState(() => ({
     name: initial?.name || '',
-    category: initial?.category || 'Indoor Plants',
+    categoryId: initial?.categoryId || categories[0]?.id || '',
     price: initial?.price ?? '',
     quantity: initial?.quantity ?? '',
     availability: initial?.availability || 'In Stock',
@@ -180,8 +176,9 @@ function PlantFormModal({ open, onClose, onSave, initial }) {
           <div style={{ display: 'flex', gap: '12px' }}>
             <div style={{ flex: 1 }}>
               <label style={labelStyle}>Category</label>
-              <select style={inputStyle} value={form.category} onChange={update('category')}>
-                {CATEGORY_OPTIONS.map(c => <option key={c} value={c}>{c}</option>)}
+              <select style={inputStyle} value={form.categoryId} onChange={update('categoryId')}>
+                {categories.length === 0 && <option value="">Loading…</option>}
+                {categories.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
               </select>
             </div>
             <div style={{ flex: 1 }}>
@@ -272,10 +269,18 @@ export default function VendorDashboard({ vendor, onVendorUpdate, onLogout, sect
   const [stats, setStats] = useState(null);
   const [orders, setOrders] = useState([]);
   const [enquiries, setEnquiries] = useState([]);
+  const [categories, setCategories] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
 
   const bump = useCallback(() => setRefreshKey(k => k + 1), []);
+
+  // Real categories (shared with admin + customer browse) — powers the
+  // plant form's category select instead of a hardcoded list.
+  useEffect(() => {
+    api.getCategories().then(setCategories).catch(() => {});
+  }, []);
+  const categoryName = (id) => categories.find(c => c.id === id)?.name;
 
   // Real data: own listings + dashboard stats + incoming orders.
   useEffect(() => {
@@ -543,7 +548,7 @@ export default function VendorDashboard({ vendor, onVendorUpdate, onLogout, sect
                     {l.name}
                   </div>
                   <div style={{ fontSize: '0.76rem', color: 'var(--color-charcoal-muted)' }}>
-                    {l.categoryName || l.category || '—'} · Qty {l.quantity ?? 0}
+                    {categoryName(l.categoryId) || l.categoryName || l.category || '—'} · Qty {l.quantity ?? 0}
                   </div>
                 </div>
 
@@ -697,6 +702,7 @@ export default function VendorDashboard({ vendor, onVendorUpdate, onLogout, sect
         key={plantModal.editing?.id || 'new'}
         open={plantModal.open}
         initial={plantModal.editing}
+        categories={categories}
         onClose={() => setPlantModal({ open: false, editing: null })}
         onSave={handleSavePlant}
       />

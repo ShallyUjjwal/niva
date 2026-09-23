@@ -27,6 +27,7 @@ router.get('/me', ...vnd, ah(async (req, res) => {
         ? (v.opening_hours.mon?.note || null)
         : null),
     verificationStatus: v.verification_status,
+    verified: v.verification_status === 'approved',
     rating: Number(v.rating), reviewsCount: v.reviews_count,
     deliveryAvailable: v.delivery_available, pickupAvailable: v.pickup_available,
     coverImage: v.cover_image_url, logoImage: v.logo_image_url, tags: v.tags || [],

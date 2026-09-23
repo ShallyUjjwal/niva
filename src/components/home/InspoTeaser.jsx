@@ -27,7 +27,7 @@ export default function InspoTeaser() {
           </div>
 
           <button
-            onClick={() => setActiveTab('inspo')}
+            onClick={() => setActiveTab('community')}
             className="btn btn-secondary btn-sm"
           >
             Explore All Lookbooks <ArrowRight size={15} />

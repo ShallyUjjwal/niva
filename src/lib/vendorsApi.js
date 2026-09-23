@@ -306,6 +306,7 @@ export async function addVendorPlant(vendorSlug, plant) {
     compareAtPrice: plant.originalPrice ? Number(plant.originalPrice) : undefined,
     quantity: Number(plant.quantity) || 0,
     availability: plant.availability,
+    categoryId: plant.categoryId || undefined,
     light: plant.light,
     water: plant.watering ?? plant.water,
     difficulty: plant.difficulty,
@@ -325,6 +326,7 @@ export async function updateVendorPlant(listingId, updates) {
   if (updates.price !== undefined) payload.price = Number(updates.price);
   if (updates.quantity !== undefined) payload.quantity = Number(updates.quantity);
   if (updates.availability !== undefined) payload.availability = updates.availability;
+  if (updates.categoryId !== undefined) payload.categoryId = updates.categoryId;
   if (updates.light !== undefined) payload.light = updates.light;
   if (updates.watering !== undefined) payload.water = updates.watering;
   if (updates.difficulty !== undefined) payload.difficulty = updates.difficulty;

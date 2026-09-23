@@ -120,7 +120,7 @@ export default function Footer() {
                 </button>
               </li>
               <li>
-                <button onClick={() => setActiveTab('inspo')} style={{ color: '#9EAEA2', textAlign: 'left' }}>
+                <button onClick={() => setActiveTab('community')} style={{ color: '#9EAEA2', textAlign: 'left' }}>
                   🖼️ Shop This Garden Look
                 </button>
               </li>

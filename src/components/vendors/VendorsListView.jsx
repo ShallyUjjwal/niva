@@ -28,7 +28,7 @@ function parseCoords(coordsStr) {
 }
 
 export default function VendorsListView() {
-  const { currentSociety, currentCity, setActiveTab, setSelectedVendorId } = useGarden();
+  const { currentSociety, currentCity, setActiveTab, setSelectedVendorId, user } = useGarden();
   const [search, setSearch] = useState('');
   const [sortBy, setSortBy] = useState('distance');
   const [rawVendors, setRawVendors] = useState([]);
@@ -308,7 +308,9 @@ export default function VendorsListView() {
         </div>
       )}
 
-      {/* Seller acquisition footer */}
+      {/* Seller acquisition footer — a customer account must not see this;
+          a signed-out visitor or an existing vendor still can. */}
+      {user?.role !== 'customer' && (
       <div className="card-base" style={{
         marginTop: '40px',
         padding: '24px 28px',
@@ -335,6 +337,7 @@ export default function VendorsListView() {
           Sell on NIVA
         </button>
       </div>
+      )}
     </div>
   );
 }

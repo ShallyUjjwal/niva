@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" role="img" aria-label="NIVA">
+  <!-- NIVA compact symbol · transparent background -->
+  <defs>
+    <linearGradient id="nivaTile" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#183A2A"/>
+      <stop offset="1" stop-color="#24553E"/>
+    </linearGradient>
+  </defs>
+  <rect width="48" height="48" rx="12" fill="url(#nivaTile)"/>
+  <!-- stem -->
+  <path d="M15 39 C15 30.5, 17.5 24.5, 23.5 19.5" stroke="#A9B89F" stroke-width="2.8" stroke-linecap="round" fill="none"/>
+  <!-- primary leaf, reaching up-left -->
+  <path d="M23.5 19.5 C16.5 19.5, 11.5 14.5, 11.5 6 C20 6, 23.5 11, 23.5 19.5 Z" fill="#A9B89F"/>
+  <!-- secondary leaf, warm accent -->
+  <path d="M23.5 27 C27.5 27, 30.5 24, 30.5 18.5 C26 18.5, 23.5 21.8, 23.5 27 Z" fill="#C47D54"/>
+  <!-- the light it grows toward -->
+  <circle cx="33.5" cy="9" r="2.7" fill="#F6F2E9"/>
+</svg>

@@ -13,23 +13,34 @@ dist
 dist-ssr
 *.local
 
-# Environment variables & secrets (real values live in server/.env only)
+# Environment variables & secrets (real values live in backend/.env only)
 .env
 .env.local
 .env.*.local
 server/.env
 server/.env.local
 server/.env.*.local
+backend/.env
+backend/.env.local
+backend/.env.*.local
 
 # Runtime user uploads (vendor/customer content)
 server/uploads/
 uploads/
+backend/uploads/
 
 # Local/runtime databases
 server/data/
 server/pgdata/
+backend/data/
+backend/pgdata/
 *.sqlite
 *.db
+
+# Embedded PostgreSQL runtime data
+server/.pgdata/
+.pgdata/
+backend/.pgdata/
 
 # Editor directories and files
 .vscode/*
@@ -45,7 +56,3 @@ server/pgdata/
 # Tooling session data & legacy archive
 .freebuff/
 *.zip
-
-# Embedded PostgreSQL runtime data
-server/.pgdata/
-.pgdata/

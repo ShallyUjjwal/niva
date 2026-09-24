@@ -1,28 +1,20 @@
 {
-  "name": "antigrav",
+  "name": "niva",
   "private": true,
-  "version": "0.0.0",
-  "type": "module",
+  "workspaces": [
+    "frontend",
+    "backend"
+  ],
   "scripts": {
-    "dev": "vite",
-    "build": "vite build",
-    "lint": "oxlint",
-    "preview": "vite preview",
-    "seed": "node scripts/seed.mjs",
-    "seed:live": "node scripts/seed.mjs --live"
-  },
-  "dependencies": {
-    "@supabase/supabase-js": "^2.116.0",
-    "canvas-confetti": "^1.9.4",
-    "lucide-react": "^1.34.0",
-    "react": "^19.2.8",
-    "react-dom": "^19.2.8"
+    "dev": "npm run dev --workspace frontend",
+    "build": "npm run build --workspace frontend",
+    "lint": "npm run lint --workspace frontend",
+    "e2e": "npm run test:e2e --workspace backend",
+    "seed": "npm run seed --workspace backend",
+    "preview": "npm run preview --workspace frontend",
+    "backend": "npm run start --workspace backend"
   },
   "devDependencies": {
-    "@types/react": "^19.2.18",
-    "@types/react-dom": "^19.2.4",
-    "@vitejs/plugin-react": "^6.1.0",
-    "oxlint": "^1.79.0",
-    "vite": "^8.2.2"
+    "npm-run-all": "^4.1.5"
   }
 }

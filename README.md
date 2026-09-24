@@ -5,41 +5,42 @@ customers discover nearby stores, browse live inventory, order and track
 deliveries; vendors run their storefront (plants, stock, images, orders); admins
 approve vendors and manage the platform.
 
-## Stack
+## Layout
 
-- **Frontend:** React 19 + Vite (SPA, tab-based navigation), oxlint
-- **Backend:** Express 5 + PostgreSQL (`server/`), bcrypt + JWT auth
-- **Database:** Postgres 14+ (PostGIS optional — used when available)
+```text
+frontend/   React 19 + Vite SPA (hash-based routing, oxlint)
+backend/    Express 5 + PostgreSQL API (bcrypt + JWT auth)
+database/   schema.sql, migrations, seed scripts
+```
 
 ## Quick start (zero setup — embedded database)
 
 ```bash
-# 1. Install dependencies
+# 1. Install all workspace dependencies
 npm install
-cd server && npm install && cd ..
 
 # 2. Start the API — automatically starts an embedded Postgres inside
-#    server/.pgdata, applies schema.sql, and serves the API on :4000
-cd server && npm start
+#    backend/.pgdata, applies database/schema/schema.sql, and serves :4000
+cd backend && npm start
 
 # 3. Seed demo data (vendors, plants, admin account) — in a second terminal
-cd server && npm run seed
+cd backend && npm run seed
 
 # 4. Start the frontend dev server — in a third terminal
 npm run dev          # from the project root, on http://localhost:5173
 ```
 
 The embedded database requires **no installation, no Docker, no admin rights**.
-Data persists in `server/.pgdata`. To delete all data, stop the server and
+Data persists in `backend/.pgdata`. To delete all data, stop the server and
 remove that folder (the schema is re-applied on next start).
 
-The API's first-run automatically applies `schema.sql`. `JWT_SECRET` is
-generated with a dev-only default in this mode; set a real one (below) before
-any real deployment.
+The API's first-run automatically applies `database/schema/schema.sql`.
+`JWT_SECRET` gets a dev-only default in this mode; set a real one (below)
+before any real deployment.
 
 ## Using an external Postgres instead
 
-Create `server/.env` (see `server/.env.example`):
+Create `backend/.env` (see `backend/.env.example`):
 
 ```
 DATABASE_URL=postgres://user:password@host:5432/niva
@@ -50,11 +51,25 @@ PORT=4000
 Then:
 
 ```bash
-cd server
-npm run apply-schema   # applies schema.sql to the external DB (once)
+cd backend
+npm run apply-schema   # applies database/schema/schema.sql to the external DB (once)
 npm run seed           # optional demo data
 npm run start:external-db
 ```
+
+See `database/README.md` for schema/migrations/seed details.
+
+## Deployment targets
+
+- **Frontend → Vercel:** root directory `frontend`, build `npm run build`, output
+  `dist`. Hash routing (`#/...`) needs no rewrite rules. Set `VITE_API_URL` to
+  the backend origin.
+- **Backend → Render:** root directory `backend`, start command
+  `npm run start:external-db`, with `DATABASE_URL`, `JWT_SECRET`,
+  `JWT_EXPIRES_IN`, optional `HF_TOKEN`, `PAYMENTS_LIVE=false`.
+- **Database → Supabase PostgreSQL:** set `DATABASE_URL` to the Supabase
+  connection string; run `npm run apply-schema` and
+  `npm run migrate:installers` once against it.
 
 ## Demo logins (after seeding)
 
@@ -74,23 +89,25 @@ The very first account on an empty database automatically becomes an admin.
 With the API running:
 
 ```bash
-cd server
+cd backend
 npm run test:e2e      # 31 end-to-end API checks — auth, permissions, orders, admin
 ```
 
 ## Environment variables
 
-Frontend (`.env`, optional — dev proxy handles it):
+Frontend (`frontend/.env`, optional — dev proxy handles it):
 
 ```
 VITE_API_URL=          # only needed if the API lives on another origin
 ```
 
-Backend (`server/.env`):
+Backend (`backend/.env`):
 
 ```
 DATABASE_URL=          # required (implied default: embedded DB on :5433)
 JWT_SECRET=            # required in production (dev default in embedded mode)
+JWT_EXPIRES_IN=7d
+HF_TOKEN=              # optional — AI garden recreation (/api/garden/recreate)
 PORT=4000
 PAYMENTS_LIVE=false    # see Payments below
 ```
@@ -104,7 +121,7 @@ The checkout records payments through a deliberate, isolated seam:
   vendor marks them paid in person. `POST /api/orders/:id/pay` settles a
   pending payment.
 - **Live mode (`PAYMENTS_LIVE=true`):** plug a gateway (e.g. Razorpay) into
-  `server/src/routes/orders.routes.js` (search for `PAYMENTS_LIVE`) — order
+  `backend/src/routes/orders.routes.js` (search for `PAYMENTS_LIVE`) — order
   creation, totals, payment method and reference columns are already wired;
   only the gateway order/verification calls need adding, using env-stored keys
   only. No keys ever touch the frontend.
@@ -117,7 +134,7 @@ The checkout records payments through a deliberate, isolated seam:
 - **Nearby search** uses a PostGIS `nearby_vendors()` function when the
   extension exists, with an automatic haversine-SQL fallback on vanilla
   Postgres — same function signature either way.
-- **Image uploads** are stored on disk in `server/uploads/` and served
+- **Image uploads** are stored on disk in `backend/uploads/` and served
   statically at `/uploads/*` (multer, 5 MB limit, image mime-types only).
 - **Cart sync:** guests get a local cart; logging in merges the server cart;
   checkout splits the cart into one order per vendor and decrements stock

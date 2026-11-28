@@ -22,7 +22,7 @@ services:
     dockerfilePath: ./backend/Dockerfile
     healthCheckPath: /health
     autoDeployTrigger: "off"
-    maxShutdownDelaySeconds: 30
+  
     envVars:
       - key: NODE_ENV
         value: production

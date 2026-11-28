@@ -15,7 +15,7 @@ services:
   - type: web
     name: niva
     runtime: docker
-    plan: starter
+    plan: free
     # Build context is the monorepo root so the image can build the SPA and
     # copy shared migration tooling; the Dockerfile lives under backend/.
     dockerContext: .

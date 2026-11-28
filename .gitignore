@@ -84,6 +84,7 @@ Desktop.ini
 
 # Tooling session data & legacy archive
 .freebuff/
+.claude/
 *.zip
 # Old copy of the app kept for reference — contains its own .env and
 # node_modules. Never commit it (one `git add -A` would leak raw/.env).

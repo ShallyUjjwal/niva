@@ -10,11 +10,18 @@
     "build": "npm run build --workspace frontend",
     "lint": "npm run lint --workspace frontend",
     "e2e": "npm run test:e2e --workspace backend",
+    "test": "npm run test:all --workspace backend",
+    "test:all": "npm run test:all --workspace backend",
     "seed": "npm run seed --workspace backend",
     "preview": "npm run preview --workspace frontend",
-    "backend": "npm run start --workspace backend"
+    "backend": "npm run start --workspace backend",
+    "release": "node scripts/niva-release.mjs",
+    "release:dry": "node scripts/niva-release.mjs --dry-run",
+    "test:browser": "playwright test --config e2e/playwright.config.mjs",
+    "test:browser:report": "playwright show-report e2e/report/html",
+    "test:e2e-safety": "node --test e2e/safety/guards.test.mjs"
   },
   "devDependencies": {
-    "npm-run-all": "^4.1.5"
+    "@playwright/test": "^1.56.0"
   }
 }

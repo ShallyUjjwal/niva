@@ -33,7 +33,7 @@ router.get('/cart', ...cust, ah(async (req, res) => {
      join plants p on p.id = ci.plant_id
      join vendors v on v.id = p.vendor_id
      left join plant_images pi on pi.plant_id = p.id and pi.is_primary
-     where c.customer_id = $1
+     where c.customer_id = $1 and p.archived_at is null
      order by ci.added_at desc`,
     [req.user.sub]
   );
@@ -56,8 +56,13 @@ router.get('/cart', ...cust, ah(async (req, res) => {
 // POST /api/account/cart/items — add or increment { plantId, quantity }
 router.post('/cart/items', ...cust, ah(async (req, res) => {
   const b = req.body || {};
-  const qty = Math.max(1, Math.floor(Number(b.quantity) || 1));
-  if (!b.plantId) return res.status(400).json({ error: 'plantId is required.' });
+  if (typeof b.plantId !== 'string' && typeof b.plantId !== 'number') {
+    return res.status(400).json({ error: 'plantId is required.' });
+  }
+  const qty = Math.floor(Number(b.quantity ?? 1));
+  if (!Number.isFinite(qty) || qty < 1 || qty > 99) {
+    return res.status(400).json({ error: 'quantity must be a whole number between 1 and 99.' });
+  }
 
   const client = await pool.connect();
   try {
@@ -66,18 +71,24 @@ router.post('/cart/items', ...cust, ah(async (req, res) => {
 
     const plantUuid = await resolvePlantId(pool, b.plantId);
     if (!plantUuid) {
-      client.release();
+      await client.query('ROLLBACK');
       return res.status(404).json({ error: 'Plant not found.' });
     }
 
     const { rows: plantRows } = await client.query(
-      `select p.quantity, p.availability, v.verification_status
+      `select p.quantity, p.availability, p.archived_at, v.verification_status
        from plants p join vendors v on v.id = p.vendor_id
        where p.id = $1 for update`,
       [plantUuid]
     );
     const plant = plantRows[0];
     if (!plant) { await client.query('ROLLBACK'); return res.status(404).json({ error: 'Plant not found.' }); }
+    // Archived listings are kept (so a restore is lossless) but are not for
+    // sale: the cart is the last place a stale reference could still be bought.
+    if (plant.archived_at) {
+      await client.query('ROLLBACK');
+      return res.status(409).json({ code: 'LISTING_ARCHIVED', error: 'This listing is no longer available.' });
+    }
     if (plant.verification_status !== 'approved' || plant.availability === 'out_of_stock' || plant.quantity < 1) {
       await client.query('ROLLBACK');
       return res.status(409).json({ error: 'This plant is currently unavailable.' });
@@ -115,8 +126,8 @@ router.patch('/cart/items/:plantId', ...cust, ah(async (req, res) => {
   const plantUuid = await resolvePlantId(pool, req.params.plantId);
   if (!plantUuid) return res.status(404).json({ error: 'Plant not found.' });
   const qty = Math.floor(Number(req.body?.quantity));
-  if (!Number.isFinite(qty) || qty < 0) {
-    return res.status(400).json({ error: 'quantity must be a non-negative number.' });
+  if (!Number.isFinite(qty) || qty < 0 || qty > 99) {
+    return res.status(400).json({ error: 'quantity must be between 0 and 99.' });
   }
 
   const client = await pool.connect();
@@ -182,7 +193,7 @@ router.get('/wishlist', ...cust, ah(async (req, res) => {
      join plants p on p.id = w.plant_id
      join vendors v on v.id = p.vendor_id
      left join plant_images pi on pi.plant_id = p.id and pi.is_primary
-     where w.customer_id = $1
+     where w.customer_id = $1 and p.archived_at is null
      order by w.created_at desc`,
     [req.user.sub]
   );
@@ -208,24 +219,46 @@ router.delete('/wishlist', ...cust, ah(async (req, res) => {
 router.post('/wishlist/:plantId', ...cust, ah(async (req, res) => {
   const plantUuid = await resolvePlantId(pool, req.params.plantId);
   if (!plantUuid) return res.status(404).json({ error: 'Plant not found.' });
-  const { rows } = await pool.query(
-    `insert into wishlists (customer_id, plant_id) values ($1, $2)
-     on conflict (customer_id, plant_id) do nothing
-     returning plant_id`,
+
+  // Removing a saved listing must always be possible — including one archived
+  // after it was saved — so the "already saved" branch comes first. Hidden
+  // rows are kept on archive precisely so a restore brings the item back.
+  const { rows: existing } = await pool.query(
+    'select plant_id from wishlists where customer_id = $1 and plant_id = $2',
     [req.user.sub, plantUuid]
   );
-  if (rows[0]) return res.json({ ok: true, wishlisted: true });
+  if (existing[0]) {
+    await pool.query(
+      'delete from wishlists where customer_id = $1 and plant_id = $2',
+      [req.user.sub, plantUuid]
+    );
+    return res.json({ ok: true, wishlisted: false });
+  }
+
+  const { rows: active } = await pool.query(
+    'select id from plants where id = $1 and archived_at is null',
+    [plantUuid]
+  );
+  if (!active[0]) {
+    return res.status(409).json({ code: 'LISTING_ARCHIVED', error: 'This listing is no longer available.' });
+  }
+
   await pool.query(
-    'delete from wishlists where customer_id = $1 and plant_id = $2',
+    `insert into wishlists (customer_id, plant_id) values ($1, $2)
+     on conflict (customer_id, plant_id) do nothing`,
     [req.user.sub, plantUuid]
   );
-  res.json({ ok: true, wishlisted: false });
+  res.json({ ok: true, wishlisted: true });
 }));
 
 // GET /api/account/wishlist/ids — lightweight id list for heart states
 router.get('/wishlist/ids', ...cust, ah(async (req, res) => {
+  // Only listings that can still be opened get a filled heart; an archived
+  // listing has no reachable PDP, so showing it as saved would be a dead link.
   const { rows } = await pool.query(
-    'select plant_id from wishlists where customer_id = $1',
+    `select w.plant_id from wishlists w
+       join plants p on p.id = w.plant_id
+      where w.customer_id = $1 and p.archived_at is null`,
     [req.user.sub]
   );
   res.json(rows.map(r => r.plant_id));
@@ -251,8 +284,19 @@ router.get('/addresses', ...cust, ah(async (req, res) => {
 // POST /api/account/addresses
 router.post('/addresses', ...cust, ah(async (req, res) => {
   const b = req.body || {};
-  if (!b.flatTower || !b.city) {
+  const text = (v) => (typeof v === 'string' ? v.trim() : '');
+  const flatTower = text(b.flatTower);
+  const city = text(b.city);
+  if (!flatTower || !city) {
     return res.status(400).json({ error: 'Flat/tower and city are required.' });
+  }
+  if (flatTower.length > 200 || city.length > 120) {
+    return res.status(400).json({ error: 'Address fields are too long.' });
+  }
+  for (const key of ['label', 'recipientName', 'phone', 'society', 'pincode']) {
+    if (b[key] !== undefined && b[key] !== null && typeof b[key] !== 'string') {
+      return res.status(400).json({ error: `${key} must be text.` });
+    }
   }
 
   const client = await pool.connect();
@@ -269,8 +313,8 @@ router.post('/addresses', ...cust, ah(async (req, res) => {
     const { rows } = await client.query(
       `insert into addresses (customer_id, label, recipient_name, phone, flat_tower, society, city, pincode, is_default)
        values ($1,$2,$3,$4,$5,$6,$7,$8,$9) returning *`,
-      [req.user.sub, b.label || null, b.recipientName || null, b.phone || null,
-       b.flatTower, b.society || null, b.city, b.pincode || null, makeDefault]
+      [req.user.sub, text(b.label) || null, text(b.recipientName) || null, text(b.phone) || null,
+       flatTower, text(b.society) || null, city, text(b.pincode) || null, makeDefault]
     );
     await client.query('COMMIT');
     const a = rows[0];

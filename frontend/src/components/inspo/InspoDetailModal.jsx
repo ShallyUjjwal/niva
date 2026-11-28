@@ -1,5 +1,7 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useGarden } from '../../context/GardenContext';
+import { resolveLookbookProducts } from '../../lib/lookbooks';
+import { assetUrl } from '../../lib/api';
 import { 
   X, 
   Heart, 
@@ -18,24 +20,59 @@ import {
 export default function InspoDetailModal() {
   const { selectedInspoModal, setSelectedInspoModal, addMultipleToCart, wishlist, toggleWishlist } = useGarden();
 
-  const [productsList, setProductsList] = useState(
-    selectedInspoModal?.products.map(p => ({ ...p, enabled: true })) || []
-  );
+  // Resolve the bundle against the live catalog each time a lookbook opens:
+  // only slugs with a real product row are orderable, at the LIVE price.
+  // Unavailable lines are displayed struck-out and can never be added —
+  // sending an unknown slug to checkout fails the entire order server-side.
+  // The resolution is keyed by lookbook id; a modal rendered for a different
+  // lookbook sees null (loading) instead of the previous lookbook's lines.
+  const [resolution, setResolution] = useState(null);
+
+  useEffect(() => {
+    if (!selectedInspoModal) return;
+    const lookbookId = selectedInspoModal.id;
+    let cancelled = false;
+    resolveLookbookProducts(selectedInspoModal.products)
+      .then(({ available, unavailable: missing }) => {
+        if (cancelled) return;
+        setResolution({
+          forId: lookbookId,
+          items: available.map(p => ({ ...p, enabled: true })),
+          unavailable: missing,
+          failed: false,
+        });
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setResolution({ forId: lookbookId, items: [], unavailable: [], failed: true });
+      });
+    return () => { cancelled = true; };
+  }, [selectedInspoModal]);
 
   if (!selectedInspoModal) return null;
 
   const inspo = selectedInspoModal;
   const isSaved = wishlist.includes(inspo.id);
 
+  const res = resolution && resolution.forId === inspo.id ? resolution : null;
+  const productsList = res ? res.items : [];
+  const unavailable = res ? res.unavailable : [];
+  const resolveFailed = res ? res.failed : false;
+
   const activeProducts = productsList.filter(p => p.enabled);
+  // Honest math: the bundle total is the sum of the catalog prices of the
+  // items the customer keeps. No invented percentage discount — checkout
+  // charges per-item prices, so a discounted "bundle price" would be a lie.
   const bundleSubtotal = activeProducts.reduce((sum, p) => sum + (p.price * (p.qty || 1)), 0);
-  const bundleDiscounted = Math.round(bundleSubtotal * 0.92);
 
   const toggleProduct = (id) => {
-    setProductsList(prev => prev.map(p => p.id === id ? { ...p, enabled: !p.enabled } : p));
+    setResolution(prev => (prev && prev.forId === inspo.id)
+      ? { ...prev, items: prev.items.map(p => p.id === id ? { ...p, enabled: !p.enabled } : p) }
+      : prev);
   };
 
   const handleAddAll = () => {
+    if (!activeProducts.length) return;
     addMultipleToCart(activeProducts, inspo.title);
     setSelectedInspoModal(null);
   };
@@ -83,7 +120,7 @@ export default function InspoDetailModal() {
             overflow: 'hidden'
           }}>
             <img
-              src={inspo.image}
+              src={assetUrl(inspo.image)}
               alt={inspo.title}
               style={{ width: '100%', height: '100%', objectFit: 'cover' }}
             />
@@ -231,6 +268,16 @@ export default function InspoDetailModal() {
                 </div>
 
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                  {!resolveFailed && productsList.length === 0 && unavailable.length === 0 && (
+                    <div style={{ fontSize: '0.84rem', color: 'var(--color-charcoal-muted)', padding: '6px 2px' }}>
+                      Checking which items are in stock…
+                    </div>
+                  )}
+                  {resolveFailed && productsList.length === 0 && (
+                    <div style={{ fontSize: '0.84rem', color: 'var(--color-charcoal-muted)', padding: '6px 2px' }}>
+                      The live catalog is unavailable right now, so this bundle can't be added to the cart.
+                    </div>
+                  )}
                   {productsList.map((prod, idx) => (
                     <label
                       key={prod.id}
@@ -262,6 +309,39 @@ export default function InspoDetailModal() {
                       </span>
                     </label>
                   ))}
+
+                  {/* Bundle lines with no product row in the catalog: shown
+                      struck-out, permanently off, never addable. */}
+                  {unavailable.map(prod => (
+                    <div
+                      key={prod.id}
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        padding: '8px 10px',
+                        background: '#F2F2F2',
+                        borderRadius: 'var(--radius-sm)',
+                        border: '1px solid transparent',
+                        opacity: 0.6
+                      }}
+                    >
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                        <input
+                          type="checkbox"
+                          checked={false}
+                          disabled
+                          style={{ accentColor: 'var(--color-forest)', width: '16px', height: '16px' }}
+                        />
+                        <span style={{ fontSize: '0.84rem', fontWeight: '600', color: 'var(--color-charcoal)', textDecoration: 'line-through' }}>
+                          {prod.qty > 1 ? `${prod.qty}x ` : ''}{prod.name}
+                        </span>
+                      </div>
+                      <span style={{ fontSize: '0.78rem', fontWeight: '600', color: 'var(--color-charcoal-muted)' }}>
+                        Not in stock
+                      </span>
+                    </div>
+                  ))}
                 </div>
               </div>
             </div>
@@ -277,24 +357,29 @@ export default function InspoDetailModal() {
             }}>
               <div>
                 <span style={{ fontSize: '0.72rem', color: 'var(--color-charcoal-light)', textTransform: 'uppercase', display: 'block' }}>
-                  Bundle Price
+                  Bundle Total
                 </span>
                 <div style={{ display: 'flex', alignItems: 'baseline', gap: '6px' }}>
                   <span style={{ fontSize: '1.6rem', fontWeight: '800', color: 'var(--color-forest)' }}>
-                    ₹{bundleDiscounted.toLocaleString('en-IN')}
-                  </span>
-                  <span style={{ fontSize: '0.88rem', color: 'var(--color-charcoal-light)', textDecoration: 'line-through' }}>
                     ₹{bundleSubtotal.toLocaleString('en-IN')}
+                  </span>
+                  <span style={{ fontSize: '0.78rem', color: 'var(--color-charcoal-muted)' }}>
+                    {unavailable.length > 0
+                      ? `${unavailable.length} out of stock item${unavailable.length > 1 ? 's' : ''} excluded`
+                      : 'Catalog prices'}
                   </span>
                 </div>
               </div>
 
               <button
                 onClick={handleAddAll}
+                disabled={!activeProducts.length}
                 className="btn btn-terracotta btn-lg"
                 style={{
                   boxShadow: '0 6px 18px rgba(155, 94, 60, 0.35)',
                   padding: '14px 28px',
+                  opacity: activeProducts.length ? 1 : 0.55,
+                  cursor: activeProducts.length ? 'pointer' : 'not-allowed',
                 }}
               >
                 <ShoppingBag size={18} /> Add All to Cart

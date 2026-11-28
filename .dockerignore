@@ -1,0 +1,61 @@
+# Build context is the repository root (see backend/Dockerfile and
+# frontend/Dockerfile).
+.git
+.gitignore
+.github
+node_modules
+**/node_modules
+backend/node_modules
+frontend/node_modules
+
+# Real environment files; keep examples available for documentation/build
+# tooling. Never send a real secret into the image context.
+.env
+.env.*
+backend/.env
+backend/.env.*
+frontend/.env
+frontend/.env.*
+!.env.example
+!**/.env.example
+!backend/.env.example
+!frontend/.env.example
+
+# Local/runtime databases and uploaded content
+backend/.pgdata
+backend/data
+backend/uploads
+.backups
+backups
+*.dump
+*.sqlite
+*.db
+*.db-*
+
+# Generated build/test output
+frontend/dist
+test-results
+e2e/.tmp
+e2e/report
+coverage
+*.log
+
+# Local-only tooling, archives and QA artifacts
+e2e
+qa
+raw
+docs
+productdocument
+.claude
+.freebuff
+.logs
+NIVA-*.md
+*.zip
+.vscode
+.idea
+docker-compose*.yml
+docker-compose*.yaml
+
+# Dockerfile and Nginx configuration must remain in the context. The negation
+# patterns above keep the environment examples; these files are copied
+# explicitly by the respective Dockerfiles.

@@ -10,17 +10,44 @@
 //  Postgres), this script is a no-op passthrough and the app uses that
 //  database instead.
 // =====================================================================
-import 'dotenv/config';
+// Batch I3-A — load backend/.env relative to the project, not the shell's cwd.
+import { applyDevelopmentSecretFallback } from './src/env.js';
+
+// Batch I2a — this file is the DEVELOPMENT launcher.
+//
+// It supplies a known JWT secret and, with no DATABASE_URL, creates and starts
+// an embedded Postgres in backend/.pgdata. Neither is acceptable in production,
+// and `npm start` points here, so a deployed instance that forgot NODE_ENV
+// would previously boot with a publicly known signing secret. Refuse outright
+// and send the operator to the non-bootstrap entrypoint instead.
+if (process.env.NODE_ENV === 'production') {
+  console.error(
+    'Refusing to start: dev-db.mjs is the development launcher (embedded Postgres, '
+    + 'development JWT fallback). Start a production instance with: '
+    + 'NODE_ENV=production npm run start:external-db'
+  );
+  process.exit(1);
+}
+
+// An explicit development environment: the embedded database and the fallback
+// secret below are only ever used on this branch, and src/index.js requires
+// NODE_ENV to be set (it binds loopback for anything that is not production).
+process.env.NODE_ENV ||= 'development';
 
 if (process.env.DATABASE_URL) {
   console.log('➡️  DATABASE_URL is set — using that Postgres instance.');
   await import('./src/index.js');
 } else {
   process.env.DATABASE_URL ||= 'postgres://niva:niva@localhost:5433/niva';
-  if (!process.env.JWT_SECRET) {
-    // Dev-only default so `npm start` works with zero configuration.//    For anything real, set JWT_SECRET in backend/.env (openssl rand -hex 32).
-    process.env.JWT_SECRET = 'niva-dev-secret-do-not-use-in-production';
-    console.log('⚠️  Using development JWT_SECRET — set a real one in server/.env before deploying.');
+  // Batch I3-A — zero-configuration development still works, but a missing
+  // .env no longer installs the PUBLISHED development secret (anyone could
+  // forge tokens with it). A random per-run secret is used instead.
+  if (applyDevelopmentSecretFallback(process.env) === 'generated') {
+    console.log(
+      '⚠️  No JWT_SECRET configured — generated a random one for this run.\n'
+      + '   Tokens issued now stop working when this process restarts.\n'
+      + '   For a persistent local secret: JWT_SECRET=$(openssl rand -hex 32) in backend/.env'
+    );
   }
   const EmbeddedPostgres = (await import('embedded-postgres')).default;
 

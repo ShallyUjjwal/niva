@@ -1,4 +1,4 @@
-import React, { useMemo, useEffect, useState } from 'react';
+import React, { useMemo, useEffect, useRef, useState } from 'react';
 import { useGarden } from '../../context/GardenContext';
 import * as api from '../../lib/api';
 import {
@@ -17,7 +17,6 @@ import {
   Sparkles,
   Check
 } from 'lucide-react';
-import confetti from 'canvas-confetti';
 
 export default function WishlistDrawer() {
   const {
@@ -33,8 +32,6 @@ export default function WishlistDrawer() {
     setSelectedPlantModal,
     setSelectedInspoModal,
     setActiveTab,
-    setIsCartOpen,
-    showToast,
     user
   } = useGarden();
 
@@ -59,7 +56,60 @@ export default function WishlistDrawer() {
     return () => { cancelled = true; };
   }, [isWishlistOpen, user, wishlist]);
 
-  // Guest path: resolve local ids against the static catalog (legacy ids).
+  // Guest path: resolve local ids against the static catalog (legacy ids)…
+  // …and against the LIVE catalog for every id the static arrays don't know.
+  // All three shop catalogs (Plants, Seeds, Pots) are PostgreSQL rows now, so
+  // a guest's wishlisted id is a UUID: without this lookup the navbar badge
+  // counts an item the drawer then shows as missing ("0 items saved").
+  // `null` is cached for ids that no longer resolve, so a removed product
+  // never triggers a refetch loop.
+  const [remoteGuest, setRemoteGuest] = useState({});
+  const resolvingRef = useRef(new Set());
+
+  useEffect(() => {
+    if (user) return;
+    const isStatic = (id) =>
+      PLANTS_DATA.some(p => p.id === id) ||
+      SEEDS_DATA.some(s => s.id === id) ||
+      POTS_AND_SUPPLIES.some(p => p.id === id) ||
+      GARDEN_INSPO_LOOKBOOKS.some(i => i.id === id);
+    const pending = wishlist.filter(id =>
+      !isStatic(id) && !(id in remoteGuest) && !resolvingRef.current.has(id));
+    if (!pending.length) return;
+
+    // No cancellation guard: in dev StrictMode the effect runs twice, and
+    // discarding the first result would leave the id stuck in resolvingRef
+    // with nothing cached — the item then stays invisible forever. The
+    // response is still valid after a re-run, so cache it unconditionally
+    // (setState after unmount is a no-op in React 18).
+    for (const id of pending) resolvingRef.current.add(id);
+    (async () => {
+      const rows = await Promise.all(pending.map(async (id) => {
+        try {
+          const p = await api.getPlant(id);
+          return [id, {
+            id: p.id,
+            name: p.name,
+            price: p.price,
+            originalPrice: p.compareAtPrice || null,
+            image: p.image,
+            vendorName: p.vendorName,
+            availability: p.availability,
+            _type: 'plant',
+          }];
+        } catch {
+          return [id, null]; // deleted/unknown row — hide it, never crash
+        }
+      }));
+      for (const id of pending) resolvingRef.current.delete(id);
+      setRemoteGuest(prev => {
+        const next = { ...prev };
+        for (const [id, row] of rows) next[id] = row;
+        return next;
+      });
+    })();
+  }, [wishlist, user, remoteGuest]);
+
   const guestItems = useMemo(() => {
     if (user) return [];
     return wishlist.map(id => {
@@ -71,9 +121,11 @@ export default function WishlistDrawer() {
       if (inspo) return { ...inspo, _type: 'inspo' };
       const pot = POTS_AND_SUPPLIES.find(p => p.id === id);
       if (pot) return { ...pot, _type: 'pot' };
+      // Real catalog row (Plants / Seeds / Pots) fetched from the API above.
+      if (remoteGuest[id]) return remoteGuest[id];
       return null;
     }).filter(Boolean);
-  }, [wishlist, user]);
+  }, [wishlist, user, remoteGuest]);
 
   // Unified resolved items — recomputed whenever either source changes
   // (no stale-memo dependency gap: serverItems is a real dependency).
@@ -118,17 +170,8 @@ export default function WishlistDrawer() {
       }
     });
 
-    try {
-      confetti({ particleCount: 60, spread: 60, origin: { y: 0.6 } });
-    } catch (e) {}
-
-    // ONE confirmation for the whole transfer (context per-item toasts silenced).
-    showToast(
-      'Wishlist transferred ✓',
-      `${resolvedItems.length} item${resolvedItems.length === 1 ? '' : 's'} moved to your cart.`,
-      'success',
-      { label: 'View Cart →', onClick: () => setIsCartOpen(true) },
-    );
+    // Silent transfer: the cart badge reflects the new count and the drawer
+    // closes. No toast, no confetti, no auto-opened cart.
     setIsWishlistOpen(false);
   };
 
@@ -287,7 +330,7 @@ export default function WishlistDrawer() {
                     }}
                   >
                     <img
-                      src={item.image}
+                      src={api.assetUrl(item.image)}
                       alt={item.name || item.title}
                       loading="lazy"
                       style={{ width: '100%', height: '100%', objectFit: 'cover' }}
@@ -481,7 +524,6 @@ export default function WishlistDrawer() {
             <button
               onClick={() => {
                 if (clearWishlist) clearWishlist();
-                showToast('Wishlist Cleared', 'All items removed from your wishlist.');
               }}
               style={{
                 width: '100%',

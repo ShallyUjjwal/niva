@@ -1,9 +1,15 @@
 import React, { useState, useEffect } from 'react';
 import { useGarden } from '../../context/GardenContext';
 import * as vendorsApi from '../../lib/vendorsApi';
+import * as vendorServicesApi from '../../lib/vendorServicesApi';
 import * as api from '../../lib/api';
 import { Star } from 'lucide-react';
+import { AVAILABILITY, isSoldOut } from '../../lib/availability';
 import ProductCard from '../shop/ProductCard';
+import VendorOfferingCarousel from './VendorOfferingCarousel';
+import VendorServiceCard from './VendorServiceCard';
+import VendorServiceBookingModal from './VendorServiceBookingModal';
+import VendorReviews from './VendorReviews';
 import {
   ArrowLeft,
   BadgeCheck,
@@ -20,15 +26,31 @@ import {
 } from 'lucide-react';
 
 export default function VendorStorefront() {
-  const { selectedVendorId, setActiveTab, showToast } = useGarden();
+  const { selectedVendorId, setActiveTab, showToast, user, setAuthModalMode, setIsAuthModalOpen, currentSociety, setIsLocationModalOpen } = useGarden();
+  const societyId = currentSociety?.dbId || null;
   const [vendor, setVendor] = useState(null);
+  // A bookmarked storefront that cannot reach the selected location renders
+  // a location message instead of the store (server returns 409 OUT_OF_AREA).
+  const [outOfArea, setOutOfArea] = useState(null);
   const [listings, setListings] = useState([]);
+  const [vendorServices, setVendorServices] = useState([]);   // §1 services section
+  const [bookingService, setBookingService] = useState(null); // service with modal open
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(null);
   const [retryNonce, setRetryNonce] = useState(0);
   const [isEnquiryOpen, setIsEnquiryOpen] = useState(false);
   const [enquiryText, setEnquiryText] = useState('');
   const [enquiryBusy, setEnquiryBusy] = useState(false);
+  // The send result is announced inside the enquiry modal itself.
+  const [enquirySent, setEnquirySent] = useState(false);
+
+  // Escape dismisses the enquiry modal — same affordance as the ✕/backdrop.
+  useEffect(() => {
+    if (!isEnquiryOpen) return;
+    const onKey = (e) => { if (e.key === 'Escape') { setIsEnquiryOpen(false); setEnquirySent(false); } };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [isEnquiryOpen]);
 
   useEffect(() => {
     let cancelled = false;
@@ -36,35 +58,83 @@ export default function VendorStorefront() {
 
     setLoading(true);
     setLoadError(null);
-    vendorsApi.getVendorById(selectedVendorId)
+    setOutOfArea(null);
+    setVendor(null);
+    vendorsApi.getVendorById(selectedVendorId, { societyId })
       .then(async (v) => {
         if (cancelled) return;
         setVendor(v);
         if (v) {
           // Listings failing must not take down the whole page.
           try {
-            const l = await vendorsApi.getVendorOwnListings(v.id);
+            const l = await vendorsApi.getVendorOwnListings(v.id, { societyId });
             if (!cancelled) setListings(l);
           } catch (listErr) {
             if (!cancelled) setListings([]);
           }
+          // Same for services (§1): a services API failure must not break the
+          // storefront — vendors without services simply get an empty list.
+          try {
+            const s = await vendorServicesApi.getVendorServices(v.slug, { societyId });
+            if (!cancelled) setVendorServices(s);
+          } catch { if (!cancelled) setVendorServices([]); }
         }
       })
       .catch((err) => {
         if (!cancelled) {
+          if (err?.code === 'OUT_OF_AREA') {
+            setOutOfArea({ message: err.message });
+            return;
+          }
+          // The page already renders this message with a Retry button — a
+          // second copy in a toast is pure duplication.
           setLoadError(err.message || 'Could not load this store.');
-          showToast('Could not load store', err.message || 'Please try again.');
         }
       })
       .finally(() => { if (!cancelled) setLoading(false); });
 
     return () => { cancelled = true; };
-  }, [selectedVendorId, retryNonce]);
+  }, [selectedVendorId, retryNonce, societyId]);
 
   if (loading) {
     return (
       <div style={{ maxWidth: '600px', margin: '80px auto', textAlign: 'center', color: 'var(--color-charcoal-muted)' }}>
         Loading store...
+      </div>
+    );
+  }
+
+  if (outOfArea) {
+    return (
+      <div style={{ maxWidth: '620px', margin: '64px auto', padding: '0 20px' }}>
+        <div className="card-base" style={{ padding: '36px 28px', textAlign: 'center' }}>
+          <span style={{
+            display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
+            width: 52, height: 52, borderRadius: '50%', marginBottom: '14px',
+            background: 'rgba(198,40,40,0.08)', color: '#C62828',
+          }}>
+            <MapPin size={24} />
+          </span>
+          <h1 style={{ fontFamily: 'var(--font-serif)', fontSize: '1.5rem', color: 'var(--color-forest)', marginBottom: '8px' }}>
+            Sorry, this store doesn’t currently serve your selected location.
+          </h1>
+          <p style={{ fontSize: '0.9rem', color: 'var(--color-charcoal-muted)', marginBottom: '6px' }}>
+            Try another location or explore other available stores.
+          </p>
+          {currentSociety?.name && (
+            <p style={{ fontSize: '0.8rem', color: 'var(--color-charcoal-light)', marginBottom: '20px' }}>
+              Selected location: {currentSociety.name}
+            </p>
+          )}
+          <div style={{ display: 'flex', gap: '10px', justifyContent: 'center', flexWrap: 'wrap', marginTop: '14px' }}>
+            <button className="btn btn-primary" onClick={() => setIsLocationModalOpen(true)}>
+              Change location
+            </button>
+            <button className="btn btn-secondary" onClick={() => setActiveTab('vendors')}>
+              Explore other stores
+            </button>
+          </div>
+        </div>
       </div>
     );
   }
@@ -109,7 +179,7 @@ export default function VendorStorefront() {
       showToast('No WhatsApp available', `${vendor.businessName} hasn't added a WhatsApp number yet.`, 'error');
       return;
     }
-    showToast('Opening WhatsApp 💬', `Connecting you with ${vendor.businessName}...`);
+    // Opening WhatsApp is ordinary navigation — the new tab is the feedback.
     window.open(whatsappUrl, '_blank');
   };
 
@@ -135,7 +205,7 @@ export default function VendorStorefront() {
       {/* Cover / Header */}
       <div style={{ position: 'relative', height: '220px', marginTop: '14px', overflow: 'hidden' }}>
         <img
-          src={vendor.coverImage}
+          src={api.assetUrl(vendor.coverImage)}
           alt={vendor.businessName}
           style={{ width: '100%', height: '100%', objectFit: 'cover' }}
         />
@@ -159,7 +229,7 @@ export default function VendorStorefront() {
         }}>
           <div style={{ display: 'flex', gap: '16px', alignItems: 'flex-start' }}>
             <img
-              src={vendor.logoImage}
+              src={api.assetUrl(vendor.logoImage)}
               alt=""
               style={{ width: '72px', height: '72px', borderRadius: 'var(--radius-lg)', objectFit: 'cover', border: '3px solid #fff', boxShadow: '0 2px 10px rgba(0,0,0,0.15)' }}
             />
@@ -229,7 +299,8 @@ export default function VendorStorefront() {
           </div>
         </div>
 
-        {/* Tags + delivery info */}
+        {/* Tags + delivery info + service badges (§2 — generated from the
+            vendor's actual enabled services, cached on the vendor row) */}
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', margin: '18px 0' }}>
           {vendor.tags.map((tag, i) => (
             <span key={i} className="badge badge-sage" style={{ fontSize: '0.72rem' }}>{tag}</span>
@@ -242,6 +313,9 @@ export default function VendorStorefront() {
           {vendor.pickupAvailable && (
             <span className="badge badge-terracotta" style={{ fontSize: '0.72rem' }}>Store Pickup</span>
           )}
+          {(vendor.serviceTags || []).map((t) => (
+            <span key={`svc-${t}`} className="badge badge-sage" style={{ fontSize: '0.72rem', background: 'rgba(45,106,79,0.12)', color: 'var(--color-forest)' }}>🧑‍🌾 {t}</span>
+          ))}
         </div>
 
         {/* About */}
@@ -257,9 +331,14 @@ export default function VendorStorefront() {
           </div>
         </div>
 
-        {/* Plants from this vendor */}
+        {/* Plants from this vendor (§2, §3) — hidden for services-only vendors.
+            ALL listings render in a horizontal carousel; there is no slice()
+            anywhere — the viewport decides how many cards are visible, the
+            data list is always the vendor's complete catalog. */}
+        {vendor.offeringType !== 'services' && (!vendor.serviceability || vendor.serviceability.products) && (
+          <>
         <h3 style={{ fontFamily: 'var(--font-serif)', fontSize: '1.35rem', color: 'var(--color-forest)', marginBottom: '16px' }}>
-          Plants available from {vendor.businessName}
+          🌿 Products · {listings.length} {listings.length === 1 ? 'listing' : 'listings'} from {vendor.businessName}
         </h3>
 
         {listings.length === 0 ? (
@@ -267,21 +346,19 @@ export default function VendorStorefront() {
             This vendor hasn't listed any plants yet.
           </div>
         ) : (
-          <div style={{
-            display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fill, minmax(min(260px, 100%), 1fr))',
-            gap: '20px',
-          }}>
-            {listings.map(listing => (
-              <div key={listing.id} style={{ position: 'relative' }}>
-                {listing.availability !== 'In Stock' && (
+          <VendorOfferingCarousel
+            items={listings}
+            ariaLabel={`Products from ${vendor.businessName}`}
+            renderItem={(listing) => (
+              <div style={{ position: 'relative', height: '100%' }}>
+                {listing.availability !== AVAILABILITY.IN_STOCK && (
                   <div style={{
                     position: 'absolute',
                     top: '10px',
                     left: '50%',
                     transform: 'translateX(-50%)',
                     zIndex: 3,
-                    background: listing.availability === 'Out of Stock' ? 'rgba(198,40,40,0.92)' : 'rgba(212,163,115,0.95)',
+                    background: isSoldOut(listing) ? 'rgba(198,40,40,0.92)' : 'rgba(212,163,115,0.95)',
                     color: '#fff',
                     fontSize: '0.68rem',
                     fontWeight: '700',
@@ -293,23 +370,66 @@ export default function VendorStorefront() {
                 )}
                 <ProductCard plant={listing} />
               </div>
-            ))}
-          </div>
+            )}
+          />
+        )}
+          </>
         )}
 
-        {/* Installation staff associated with this store */}
-        <InstallersCard vendorSlug={vendor.slug} businessName={vendor.businessName} />
+        {/* Services from this vendor (§1) — only services the vendor enabled */}
+        {vendor.offeringType !== 'products' && vendorServices.length > 0 && (!vendor.serviceability || vendor.serviceability.services) && (
+          <>
+            <h3 style={{ fontFamily: 'var(--font-serif)', fontSize: '1.35rem', color: 'var(--color-forest)', margin: '34px 0 4px' }}>
+              🧑‍🌾 Services from {vendor.businessName}
+            </h3>
+            <p style={{ fontSize: '0.86rem', color: 'var(--color-charcoal-muted)', marginBottom: '18px' }}>
+              Expert gardening help, available from local NIVA vendors.
+            </p>
+            <div style={{ marginBottom: '30px' }}>
+              <VendorOfferingCarousel
+                items={vendorServices}
+                ariaLabel={`Services from ${vendor.businessName}`}
+                renderItem={(svc) => (
+                  <VendorServiceCard service={svc} onBook={() => {
+                    if (!user) {
+                      // The auth modal is the only thing that opens.
+                      setAuthModalMode('login');
+                      setIsAuthModalOpen(true);
+                      return;
+                    }
+                    setBookingService(svc);
+                  }} />
+                )}
+              />
+            </div>
+          </>
+        )}
 
-        {/* Reviews moved below the product grid so plants stay above the fold */}
-        <ReviewsCard vendorSlug={vendor.slug} rating={vendor.rating} reviewsCount={vendor.reviewsCount} />
+        {/* Installation staff associated with this store (§14 — kept separate:
+            these are the service providers, not customer reviews) */}
+        <InstallersCard vendorSlug={vendor.slug} businessName={vendor.businessName} societyId={societyId} />
+
+        {/* ONE unified Customer Reviews section (§2) — Plants/Services
+            segmented selector inside; replaces the old ReviewsCard +
+            ServiceReviewsCard blocks */}
+        <VendorReviews vendorSlug={vendor.slug} />
       </div>
+
+      {/* Vendor service booking flow (§5) — separate from the NIVA Care
+          mock BookingModal so the two flows stay independent */}
+      {bookingService && (
+        <VendorServiceBookingModal
+          service={bookingService}
+          vendor={vendor}
+          onClose={() => setBookingService(null)}
+        />
+      )}
 
       {/* Enquiry Modal */}
       {isEnquiryOpen && (
-        <div className="modal-overlay" onClick={() => setIsEnquiryOpen(false)}>
+        <div className="modal-overlay" onClick={() => { setIsEnquiryOpen(false); setEnquirySent(false); }}>
           <form
-            className="modal-content"
-            style={{ maxWidth: 460 }}
+            className="modal-content niva-enquiry-card"
             onClick={e => e.stopPropagation()}
             onSubmit={async (e) => {
               e.preventDefault();
@@ -317,9 +437,10 @@ export default function VendorStorefront() {
               setEnquiryBusy(true);
               try {
                 await api.sendEnquiry({ vendorSlug: vendor.slug, message: enquiryText.trim() });
-                showToast('Message sent ✉️', `${vendor.businessName} will get back to you soon.`);
                 setEnquiryText('');
-                setIsEnquiryOpen(false);
+                // Success is shown in place; the modal stays open until the
+                // customer dismisses it.
+                setEnquirySent(true);
               } catch (err) {
                 showToast('Could not send', err.message, 'error');
               } finally {
@@ -327,47 +448,87 @@ export default function VendorStorefront() {
               }
             }}
           >
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
-              <h3 style={{ margin: 0, fontFamily: 'var(--font-serif)', color: 'var(--color-forest)' }}>
-                Message {vendor.businessName}
-              </h3>
-              <button onClick={() => setIsEnquiryOpen(false)} style={{ background: 'none', border: 'none', cursor: 'pointer', display: 'flex' }}>
+            <div className="niva-enquiry-head">
+              <div className="niva-enquiry-identity">
+                <span className="niva-enquiry-icon" aria-hidden="true">
+                  <MessageCircle size={18} />
+                </span>
+                <div className="niva-enquiry-heading">
+                  <h3 className="niva-enquiry-title">Message {vendor.businessName}</h3>
+                  <p className="niva-enquiry-sub">Ask about availability, delivery or pricing.</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                className="niva-enquiry-close"
+                aria-label="Close message composer"
+                onClick={() => setIsEnquiryOpen(false)}
+              >
                 <X size={18} />
               </button>
             </div>
-            <p style={{ fontSize: '0.84rem', color: 'var(--color-charcoal-muted)', marginBottom: 12 }}>
-              Ask about availability, delivery or pricing — your message goes to
-              {' '}{vendor.businessName}'s NIVA inbox.
+            <div className="niva-enquiry-body">
+            {enquirySent ? (
+              <div role="status" className="niva-enquiry-success">
+                <span className="niva-enquiry-success-icon" aria-hidden="true">
+                  <BadgeCheck size={20} />
+                </span>
+                <div>
+                  <strong>Message sent</strong>
+                  <p>{vendor.businessName} has received it in their NIVA inbox and will reply there.</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => { setIsEnquiryOpen(false); setEnquirySent(false); }}
+                  className="btn btn-primary niva-enquiry-done"
+                >
+                  Done
+                </button>
+              </div>
+            ) : (
+            <>
+            <p className="niva-enquiry-note">
+              <MessageCircle size={15} aria-hidden="true" />
+              <span>Your message goes directly to <strong>{vendor.businessName}</strong>'s NIVA inbox.</span>
             </p>
+            <label className="niva-enquiry-label" htmlFor="niva-enquiry-message">Your message</label>
             <textarea
+              id="niva-enquiry-message"
+              className="niva-enquiry-textarea"
               autoFocus
               value={enquiryText}
               maxLength={500}
-              onChange={e => setEnquiryText(e.target.value)}
+              onChange={e => setEnquiryText(e.target.value.slice(0, 500))}
               onKeyDown={e => {
                 if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
                   e.preventDefault();
                   e.currentTarget.form?.requestSubmit?.();
                 }
               }}
-              placeholder="e.g. Hi! Do you deliver a Monstera to Sector 93 this week?"
-              style={{
-                width: '100%', minHeight: 110, padding: '11px 13px', borderRadius: 10,
-                border: '1px solid var(--color-border)', fontSize: 14, resize: 'vertical',
-                boxSizing: 'border-box', marginBottom: 4,
-              }}
+              placeholder="Write your message…"
             />
-            <div style={{ fontSize: '0.7rem', color: 'var(--color-charcoal-muted)', textAlign: 'right', marginBottom: 10 }}>
-              {enquiryText.length}/500 · Ctrl+Enter to send
+            <div className="niva-enquiry-actions">
+              <span
+                className={`niva-enquiry-count${enquiryText.length >= 450 ? ' is-near-limit' : ''}`}
+                aria-live="polite"
+              >
+                {enquiryText.length} / 500
+              </span>
+              <span className="niva-enquiry-hint" aria-hidden="true">
+                <kbd>Ctrl</kbd> + <kbd>Enter</kbd> to send
+              </span>
+              <button
+                type="submit"
+                disabled={enquiryBusy || !enquiryText.trim()}
+                className="btn btn-primary niva-enquiry-send"
+              >
+                <Send size={16} aria-hidden="true" />
+                {enquiryBusy ? 'Sending…' : 'Send message'}
+              </button>
             </div>
-            <button
-              type="submit"
-              disabled={enquiryBusy || !enquiryText.trim()}
-              className="btn btn-primary"
-              style={{ width: '100%', justifyContent: 'center', opacity: enquiryBusy || !enquiryText.trim() ? 0.6 : 1 }}
-            >
-              {enquiryBusy ? 'Sending…' : 'Send Message'}
-            </button>
+            </>
+            )}
+            </div>
           </form>
         </div>
       )}
@@ -375,123 +536,8 @@ export default function VendorStorefront() {
   );
 }
 
-/* ---------------- Reviews (real backend data) ---------------- */
-function ReviewsCard({ vendorSlug, rating, reviewsCount }) {
-  const { user, showToast, setIsAuthModalOpen } = useGarden();
-  const [reviews, setReviews] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [showForm, setShowForm] = useState(false);
-  const [stars, setStars] = useState(5);
-  const [comment, setComment] = useState('');
-  const [busy, setBusy] = useState(false);
-
-  useEffect(() => {
-    let cancelled = false;
-    setLoading(true);
-    api.getVendorReviews(vendorSlug)
-      .then(list => { if (!cancelled) setReviews(list); })
-      .catch(() => {})
-      .finally(() => { if (!cancelled) setLoading(false); });
-    return () => { cancelled = true; };
-  }, [vendorSlug]);
-
-  const submit = async () => {
-    setBusy(true);
-    try {
-      await api.postReview({ vendorSlug, rating: stars, comment: comment.trim() || null });
-      const list = await api.getVendorReviews(vendorSlug);
-      setReviews(list);
-      setShowForm(false);
-      setComment('');
-      showToast('Review posted ⭐', 'Thanks for helping other plant parents!');
-    } catch (err) {
-      showToast('Could not post review', err.message, 'error');
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  return (
-    <div className="card-base" style={{ padding: '20px 24px', marginBottom: '28px' }}>
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 }}>
-        <h3 style={{ fontFamily: 'var(--font-serif)', fontSize: '1.1rem', color: 'var(--color-forest)', margin: 0, display: 'flex', alignItems: 'center', gap: 8 }}>
-          <Star size={16} fill="#D4A373" color="#D4A373" />
-          {Number(rating).toFixed(1)} · {reviewsCount} customer review{reviewsCount === 1 ? '' : 's'}
-        </h3>
-        {user && !showForm && (
-          <button className="btn btn-secondary btn-sm" onClick={() => setShowForm(true)}>
-            Write a Review
-          </button>
-        )}
-      </div>
-
-      {showForm && (
-        <div style={{ background: 'var(--bg-surface-subtle)', borderRadius: 'var(--radius-md)', padding: 14, marginBottom: 14 }}>
-          <div style={{ display: 'flex', gap: 4, marginBottom: 10 }}>
-            {[1, 2, 3, 4, 5].map(n => (
-              <button
-                key={n}
-                onClick={() => setStars(n)}
-                style={{ background: 'none', border: 'none', cursor: 'pointer', padding: 2 }}
-                aria-label={`${n} star`}
-              >
-                <Star size={22} fill={n <= stars ? '#D4A373' : 'none'} color="#D4A373" />
-              </button>
-            ))}
-          </div>
-          <textarea
-            value={comment}
-            onChange={e => setComment(e.target.value)}
-            placeholder="How were the plants and service? (optional)"
-            style={{ width: '100%', minHeight: 70, padding: '10px 12px', borderRadius: 8, border: '1px solid var(--color-border)', fontSize: 13.5, resize: 'vertical', boxSizing: 'border-box', marginBottom: 10 }}
-          />
-          <div style={{ display: 'flex', gap: 8 }}>
-            <button className="btn btn-primary btn-sm" onClick={submit} disabled={busy}>
-              {busy ? 'Posting…' : 'Post Review'}
-            </button>
-            <button className="btn btn-secondary btn-sm" onClick={() => setShowForm(false)}>Cancel</button>
-          </div>
-        </div>
-      )}
-
-      {!user && !loading && (
-        <p style={{ fontSize: '0.8rem', color: 'var(--color-charcoal-muted)' }}>
-          <button onClick={() => setIsAuthModalOpen(true)} style={{ background: 'none', border: 'none', color: 'var(--color-forest)', fontWeight: 700, cursor: 'pointer', fontSize: '0.8rem', padding: 0 }}>
-            Log in
-          </button>{' '}to review this store.
-        </p>
-      )}
-
-      {loading && <p style={{ fontSize: '0.84rem', color: 'var(--color-charcoal-muted)' }}>Loading reviews…</p>}
-
-      {!loading && reviews.length === 0 && (
-        <p style={{ fontSize: '0.84rem', color: 'var(--color-charcoal-muted)' }}>No reviews yet — be the first to share your experience.</p>
-      )}
-
-      {reviews.map(r => (
-        <div key={r.id} style={{ borderTop: '1px solid var(--color-border)', paddingTop: 10, marginTop: 10 }}>
-          <div style={{ display: 'flex', gap: 4, marginBottom: 3 }}>
-            {[1, 2, 3, 4, 5].map(n => (
-              <Star key={n} size={12} fill={n <= r.rating ? '#D4A373' : 'none'} color="#D4A373" />
-            ))}
-            <span style={{ fontSize: '0.76rem', color: 'var(--color-charcoal-muted)', marginLeft: 6 }}>
-              {r.customer_name || 'Customer'} · {new Date(r.created_at).toLocaleDateString('en-IN')}
-            </span>
-          </div>
-          {r.comment && <p style={{ fontSize: '0.86rem', color: 'var(--color-charcoal)', margin: 0 }}>{r.comment}</p>}
-          {r.vendorReply && (
-            <p style={{ fontSize: '0.8rem', color: 'var(--color-forest)', margin: '6px 0 0', background: 'var(--color-forest-pale)', padding: '6px 10px', borderRadius: 8 }}>
-              <strong>Store reply:</strong> {r.vendorReply}
-            </p>
-          )}
-        </div>
-      ))}
-    </div>
-  );
-}
-
 /* ---------------- Installation staff (real backend data) ---------------- */
-function InstallersCard({ vendorSlug, businessName }) {
+function InstallersCard({ vendorSlug, businessName, societyId }) {
   const [installers, setInstallers] = useState([]);
   const [loading, setLoading] = useState(true);
 
@@ -499,12 +545,12 @@ function InstallersCard({ vendorSlug, businessName }) {
     let cancelled = false;
     setLoading(true);
     // A failing installers request must never take the page down.
-    api.getVendorInstallers(vendorSlug)
+    api.getVendorInstallers(vendorSlug, { societyId })
       .then(list => { if (!cancelled) setInstallers(list || []); })
       .catch(() => { if (!cancelled) setInstallers([]); })
       .finally(() => { if (!cancelled) setLoading(false); });
     return () => { cancelled = true; };
-  }, [vendorSlug]);
+  }, [vendorSlug, societyId]);
 
   if (loading) return null; // silent — section is optional
   if (installers.length === 0) return null;
@@ -532,7 +578,7 @@ function InstallersCard({ vendorSlug, businessName }) {
             }}
           >
             {inst.photoUrl ? (
-              <img src={inst.photoUrl} alt={inst.name}
+              <img src={api.assetUrl(inst.photoUrl)} alt={inst.name}
                 style={{ width: 44, height: 44, borderRadius: '50%', objectFit: 'cover' }} />
             ) : (
               <div style={{

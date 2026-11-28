@@ -1,12 +1,32 @@
-import React from 'react';
+import React, { useState, useEffect } from 'react';
 import { useGarden } from '../../context/GardenContext';
 import { GARDEN_INSPO_LOOKBOOKS } from '../../data/mockData';
+import { resolveLookbookProducts } from '../../lib/lookbooks';
+import { assetUrl } from '../../lib/api';
 import { Sparkles, ArrowRight, Heart, ShoppingBag, Eye, MapPin } from 'lucide-react';
 
 export default function InspoTeaser() {
   const { setActiveTab, setSelectedInspoModal, addMultipleToCart } = useGarden();
 
   const featuredInspo = GARDEN_INSPO_LOOKBOOKS[0]; // "A Tiny Tropical Balcony Sanctuary"
+
+  // Bundle lines are only orderable if their slug exists in the live
+  // catalog — anything else would fail checkout for the WHOLE order. Live
+  // names/prices replace the hand-written mock values; if the catalog can't
+  // be checked, no purchase CTA is rendered at all.
+  const [bundle, setBundle] = useState(null);
+  const [bundleFailed, setBundleFailed] = useState(false);
+  useEffect(() => {
+    let cancelled = false;
+    resolveLookbookProducts(featuredInspo.products)
+      .then(res => { if (!cancelled) setBundle(res); })
+      .catch(() => { if (!cancelled) setBundleFailed(true); });
+    return () => { cancelled = true; };
+  }, [featuredInspo]);
+
+  const available = bundle?.available || [];
+  const unavailable = bundle?.unavailable || [];
+  const bundleTotal = available.reduce((sum, p) => sum + p.price * (p.qty || 1), 0);
 
   return (
     <section style={{ padding: '40px 0 52px 0', background: 'var(--bg-surface-subtle)' }}>
@@ -48,7 +68,7 @@ export default function InspoTeaser() {
           {/* Left: Big Real-life Visual Image with Hotspots */}
           <div style={{ position: 'relative', minHeight: '440px' }}>
             <img
-              src={featuredInspo.image}
+              src={assetUrl(featuredInspo.image)}
               alt={featuredInspo.title}
               style={{ width: '100%', height: '100%', objectFit: 'cover' }}
             />
@@ -72,7 +92,7 @@ export default function InspoTeaser() {
               <MapPin size={13} color="#D4A373" /> {featuredInspo.location}
             </div>
 
-            {/* Simulated Tag Hotspots on the Image */}
+            {/* Tag markers matching the itemized list below (decorative) */}
             <div style={{
               position: 'absolute',
               top: '42%',
@@ -88,7 +108,6 @@ export default function InspoTeaser() {
               boxShadow: '0 0 0 4px rgba(255, 255, 255, 0.7)',
               fontSize: '0.75rem',
               fontWeight: '800',
-              cursor: 'pointer',
               animation: 'pulseGlow 2s infinite'
             }} title="Monstera Deliciosa">
               1
@@ -109,7 +128,6 @@ export default function InspoTeaser() {
               boxShadow: '0 0 0 4px rgba(255, 255, 255, 0.7)',
               fontSize: '0.75rem',
               fontWeight: '800',
-              cursor: 'pointer',
               animation: 'pulseGlow 2s infinite'
             }} title="Areca Palm">
               2
@@ -171,11 +189,11 @@ export default function InspoTeaser() {
               {/* Checklist of Items */}
               <div style={{ marginBottom: '24px' }}>
                 <div style={{ fontSize: '0.82rem', fontWeight: '700', color: 'var(--color-forest)', textTransform: 'uppercase', letterSpacing: '0.04em', marginBottom: '10px' }}>
-                  Recreate This Garden Bundle ({featuredInspo.products.length} Items):
+                  Recreate This Garden Bundle ({available.length} Items):
                 </div>
 
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                  {featuredInspo.products.map((prod, idx) => (
+                  {available.map((prod, idx) => (
                     <div
                       key={prod.id}
                       style={{
@@ -201,6 +219,33 @@ export default function InspoTeaser() {
                       </span>
                     </div>
                   ))}
+
+                  {/* Bundle lines with no row in the live catalog are shown
+                      struck-out and can never be added — never sold. */}
+                  {unavailable.map((prod) => (
+                    <div
+                      key={prod.id}
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        padding: '8px 12px',
+                        background: 'var(--bg-surface-subtle)',
+                        borderRadius: 'var(--radius-sm)',
+                        fontSize: '0.84rem',
+                        opacity: 0.55
+                      }}
+                    >
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                        <span style={{ fontWeight: '600', color: 'var(--color-charcoal)', textDecoration: 'line-through' }}>
+                          {prod.qty > 1 ? `${prod.qty}x ` : ''}{prod.name}
+                        </span>
+                      </div>
+                      <span style={{ fontWeight: '600', color: 'var(--color-charcoal-muted)' }}>
+                        Not in stock
+                      </span>
+                    </div>
+                  ))}
                 </div>
               </div>
             </div>
@@ -217,28 +262,38 @@ export default function InspoTeaser() {
             }}>
               <div>
                 <span style={{ fontSize: '0.75rem', color: 'var(--color-charcoal-light)', textTransform: 'uppercase', display: 'block' }}>
-                  Complete Garden Total
+                  Bundle Total
                 </span>
                 <div style={{ display: 'flex', alignItems: 'baseline', gap: '8px' }}>
                   <span style={{ fontSize: '1.6rem', fontWeight: '800', color: 'var(--color-forest)' }}>
-                    ₹{featuredInspo.discountedBundlePrice}
+                    {bundle ? `₹${bundleTotal.toLocaleString('en-IN')}` : '—'}
                   </span>
-                  <span style={{ fontSize: '0.9rem', color: 'var(--color-charcoal-light)', textDecoration: 'line-through' }}>
-                    ₹{featuredInspo.totalBundlePrice}
+                  <span style={{ fontSize: '0.82rem', color: 'var(--color-charcoal-muted)' }}>
+                    {bundle && unavailable.length > 0
+                      ? `${unavailable.length} item${unavailable.length > 1 ? 's' : ''} out of stock`
+                      : 'Current catalog prices'}
                   </span>
                 </div>
               </div>
 
-              <button
-                onClick={() => addMultipleToCart(featuredInspo.products, featuredInspo.title)}
-                className="btn btn-terracotta btn-lg"
-                style={{
-                  boxShadow: '0 6px 18px rgba(155, 94, 60, 0.3)',
-                  padding: '14px 26px',
-                }}
-              >
-                <ShoppingBag size={18} /> Add Entire Garden to Cart
-              </button>
+              {!bundleFailed && available.length > 0 && (
+                <button
+                  onClick={() => addMultipleToCart(available, featuredInspo.title)}
+                  className="btn btn-terracotta btn-lg"
+                  style={{
+                    boxShadow: '0 6px 18px rgba(155, 94, 60, 0.3)',
+                    padding: '14px 26px',
+                    // At 320px the two-column teaser gives this CTA ~215px; the
+                    // label is nowrap by default, so it painted 70px past the
+                    // card. Let it wrap and never exceed its column.
+                    maxWidth: '100%',
+                    whiteSpace: 'normal',
+                    lineHeight: 1.25,
+                  }}
+                >
+                  <ShoppingBag size={18} /> Add Entire Garden to Cart
+                </button>
+              )}
             </div>
 
           </div>

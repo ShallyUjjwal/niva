@@ -1,6 +1,8 @@
 import React from 'react';
 import { useGarden } from '../../context/GardenContext';
 import { Star, Heart, Plus, Minus, Sparkles, Sun, Droplets, ShieldCheck, Ruler } from 'lucide-react';
+import { isSoldOut } from '../../lib/availability';
+import { assetUrl } from '../../lib/api';
 
 export default function ProductCard({ plant, onSelect }) {
   const { cart, addToCart, updateCartQty, wishlist, toggleWishlist, setActivePlantId } = useGarden();
@@ -8,6 +10,16 @@ export default function ProductCard({ plant, onSelect }) {
   const isWishlisted = wishlist.includes(plant.id);
   const cartItem = cart.find(i => i.id === plant.id);
   const qtyInCart = cartItem ? cartItem.qty : 0;
+
+  // Catalog rows share one table, so the card adapts its copy to what the
+  // item actually is. Plants keep their existing light/difficulty/scale info.
+  const catalog = plant.categorySlug === 'seeds' ? 'seeds'
+    : plant.categorySlug === 'pots' ? 'pots' : 'plants';
+  const isPlant = catalog === 'plants';
+  const soldOut = isSoldOut(plant);
+  const catalogSummary = catalog === 'seeds'
+    ? (plant.seedCount || 'Seed pack')
+    : catalog === 'pots' ? (plant.material || 'Pot & supply') : null;
 
   const handleCardClick = () => {
     if (onSelect) {
@@ -50,7 +62,7 @@ export default function ProductCard({ plant, onSelect }) {
         borderTopRightRadius: 'var(--radius-lg)'
       }}>
         <img
-          src={plant.image}
+          src={assetUrl(plant.image)}
           alt={plant.name}
           style={{
             width: '100%',
@@ -106,8 +118,8 @@ export default function ProductCard({ plant, onSelect }) {
           <Heart size={16} color={isWishlisted ? '#E63946' : '#5C5C5C'} fill={isWishlisted ? '#E63946' : 'none'} />
         </button>
 
-        {/* Scale Hint Badge */}
-        <div style={{
+        {/* Scale Hint Badge — plants only; seeds/pots have no plant height */}
+        {isPlant && <div style={{
           position: 'absolute',
           bottom: '10px',
           right: '10px',
@@ -123,7 +135,7 @@ export default function ProductCard({ plant, onSelect }) {
           gap: '4px'
         }}>
           <Ruler size={11} color="#A9B89F" /> {plant.currentHeightCm || '35–45 cm'}
-        </div>
+        </div>}
       </div>
 
       {/* Product Information Body */}
@@ -135,18 +147,24 @@ export default function ProductCard({ plant, onSelect }) {
         justifyContent: 'space-between'
       }}>
         <div>
-          {/* Rating & Reviews */}
-          <div style={{ display: 'flex', alignItems: 'center', gap: '6px', marginBottom: '6px' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '3px', background: 'var(--color-gold-pale)', padding: '2px 6px', borderRadius: '4px' }}>
-              <Star size={12} fill="#D4A373" color="#D4A373" />
-              <span style={{ fontSize: '0.75rem', fontWeight: '800', color: '#8C561B' }}>
-                {plant.rating}
+          {/* Rating & Reviews — new catalog rows have no reviews yet */}
+          {plant.reviewsCount > 0 ? (
+            <div style={{ display: 'flex', alignItems: 'center', gap: '6px', marginBottom: '6px' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '3px', background: 'var(--color-gold-pale)', padding: '2px 6px', borderRadius: '4px' }}>
+                <Star size={12} fill="#D4A373" color="#D4A373" />
+                <span style={{ fontSize: '0.75rem', fontWeight: '800', color: '#8C561B' }}>
+                  {plant.rating}
+                </span>
+              </div>
+              <span style={{ fontSize: '0.74rem', color: 'var(--color-charcoal-light)' }}>
+                ({plant.reviewsCount} reviews)
               </span>
             </div>
-            <span style={{ fontSize: '0.74rem', color: 'var(--color-charcoal-light)' }}>
-              ({plant.reviewsCount} reviews)
-            </span>
-          </div>
+          ) : (
+            <div style={{ marginBottom: '6px' }}>
+              <span className="badge badge-sage" style={{ fontSize: '0.68rem' }}>New</span>
+            </div>
+          )}
 
           {/* Plant Name & Botanical Subtitle */}
           <h3 style={{
@@ -165,35 +183,56 @@ export default function ProductCard({ plant, onSelect }) {
             </div>
           )}
 
-          {/* Key Plant Requirements Meta Matrix */}
-          <div style={{
-            display: 'grid',
-            gridTemplateColumns: '1fr 1fr',
-            gap: '6px',
-            background: 'var(--bg-surface-subtle)',
-            padding: '8px 10px',
-            borderRadius: 'var(--radius-sm)',
-            fontSize: '0.74rem',
-            color: 'var(--color-charcoal-muted)',
-            marginBottom: '12px'
-          }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '5px' }}>
-              <Sun size={12} color="var(--color-terracotta)" />
-              <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                {plant.light?.split('(')[0] || 'Indirect Light'}
-              </span>
-            </div>
+          {/* Key Plant Requirements Meta Matrix.
+              minmax(0, 1fr) rather than 1fr: a bare 1fr track floors at its
+              content's min-content width, so the nowrap light-requirement text
+              forced this grid (and the card, and the page) wider than the
+              column. minmax(0,…) lets the track shrink and the existing
+              ellipsis truncation actually run. */}
+          {isPlant ? (
+            <div style={{
+              display: 'grid',
+              gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr)',
+              gap: '6px',
+              background: 'var(--bg-surface-subtle)',
+              padding: '8px 10px',
+              borderRadius: 'var(--radius-sm)',
+              fontSize: '0.74rem',
+              color: 'var(--color-charcoal-muted)',
+              marginBottom: '12px'
+            }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '5px', minWidth: 0 }}>
+                <Sun size={12} color="var(--color-terracotta)" style={{ flexShrink: 0 }} />
+                <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0 }}>
+                  {plant.light?.split('(')[0] || 'Indirect Light'}
+                </span>
+              </div>
 
-            <div style={{ display: 'flex', alignItems: 'center', gap: '5px' }}>
-              <ShieldCheck size={12} color="var(--color-forest)" />
-              <span>{plant.difficulty || 'Easy'}</span>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '5px', minWidth: 0 }}>
+                <ShieldCheck size={12} color="var(--color-forest)" style={{ flexShrink: 0 }} />
+                <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{plant.difficulty || 'Easy'}</span>
+              </div>
             </div>
-          </div>
+          ) : (
+            <div style={{
+              background: 'var(--bg-surface-subtle)',
+              padding: '8px 10px',
+              borderRadius: 'var(--radius-sm)',
+              fontSize: '0.74rem',
+              color: 'var(--color-charcoal-muted)',
+              marginBottom: '12px',
+              overflow: 'hidden',
+              textOverflow: 'ellipsis',
+              whiteSpace: 'nowrap',
+            }}>
+              {catalogSummary}
+            </div>
+          )}
 
           {/* Delivery estimate */}
           <div style={{ fontSize: '0.74rem', color: 'var(--color-success)', fontWeight: '600', display: 'flex', alignItems: 'center', gap: '4px', marginBottom: '14px' }}>
             <span style={{ width: '6px', height: '6px', borderRadius: '50%', background: 'var(--color-success)' }} />
-            {plant.deliveryEstimate || 'Delivery tomorrow'}
+            {plant.deliveryEstimate || (isPlant ? 'Delivery tomorrow' : 'Home delivery available')}
           </div>
         </div>
 
@@ -217,22 +256,25 @@ export default function ProductCard({ plant, onSelect }) {
               )}
             </div>
             <span style={{ fontSize: '0.68rem', color: 'var(--color-charcoal-light)' }}>
-              incl. 6" pot & soil
+              {isPlant ? 'incl. 6" pot & soil' : catalog === 'seeds' ? 'Seed pack' : 'Pot & supply'}
             </span>
           </div>
 
           {qtyInCart === 0 ? (
             <button
               onClick={handleAddToCart}
+              disabled={soldOut}
               className="btn btn-primary btn-sm"
               style={{
                 padding: '8px 16px',
                 borderRadius: 'var(--radius-full)',
                 fontSize: '0.84rem',
                 fontWeight: '700',
+                opacity: soldOut ? 0.5 : 1,
+                cursor: soldOut ? 'default' : 'pointer',
               }}
             >
-              <Plus size={15} /> Add
+              {soldOut ? 'Sold out' : <><Plus size={15} /> Add</>}
             </button>
           ) : (
             <div

@@ -1,0 +1,136 @@
+# NIVA — local/integration Docker stack.
+#
+# Four services:
+#   postgres  official PostgreSQL 18, private network, named data volume
+#   migrate   one-shot pending-migration runner; starts after PostgreSQL is healthy
+#   backend   Express API + Socket.IO; private network, no published port
+#   frontend  Nginx SPA + same-origin proxy; published on loopback only
+#
+# Render remains the single-origin production deployment described by
+# render.yaml. This file is for local development, integration testing and a
+# repeatable full-stack environment. Do not run seeds automatically.
+#
+# First run:
+#   cp .env.example .env
+#   edit .env (local-only values, never commit it)
+#   docker compose up --build
+#   open http://localhost:8080
+#
+# The root .env file is read by Compose for ${...} interpolation only. It is
+# gitignored. Backend secrets are passed explicitly, never baked into images.
+
+name: niva
+
+services:
+  postgres:
+    image: postgres:18
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-niva}
+      POSTGRES_USER: ${POSTGRES_USER:-niva}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in the root .env}
+      POSTGRES_INITDB_ARGS: --encoding=UTF8
+    volumes:
+      # PostgreSQL 18 keeps PGDATA under /var/lib/postgresql/18/docker and
+      # declares the volume at /var/lib/postgresql. Mounting the old
+      # /var/lib/postgresql/data path would not persist the actual data.
+      - niva_pgdata:/var/lib/postgresql
+    expose:
+      - "5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 10s
+    restart: unless-stopped
+    networks:
+      - niva
+
+  migrate:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+      target: backend-runtime
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: "postgres://${POSTGRES_USER:-niva}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in the root .env}@postgres:5432/${POSTGRES_DB:-niva}"
+      DATABASE_SSL: "false"
+    command: ["node", "database/migrations/runner.mjs", "apply"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+    networks:
+      - niva
+
+  backend:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+      target: backend-runtime
+    environment:
+      NODE_ENV: production
+      PORT: "4000"
+      HOST: 0.0.0.0
+      DATABASE_URL: "postgres://${POSTGRES_USER:-niva}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in the root .env}@postgres:5432/${POSTGRES_DB:-niva}"
+      DATABASE_SSL: "false"
+      DATABASE_POOL_MAX: "10"
+      JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in the root .env}
+      JWT_EXPIRES_IN: 7d
+      # Nginx is the only public entrypoint. Both loopback spellings are
+      # accepted so localhost and 127.0.0.1 work in the browser.
+      ALLOWED_ORIGIN: "${APP_ORIGIN:-http://localhost:8080},http://127.0.0.1:8080"
+      TRUST_PROXY_HOPS: "1"
+      PAYMENTS_LIVE: "false"
+      PAYMENT_PROVIDER: disabled
+      EMAIL_PROVIDER: disabled
+      APP_PUBLIC_URL: ${APP_ORIGIN:-http://localhost:8080}
+      STORAGE_DRIVER: local
+      UPLOAD_DIR: /app/uploads
+      ENABLE_HSTS: "false"
+    volumes:
+      - niva_uploads:/app/uploads
+    expose:
+      - "4000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD-SHELL", "node -e \"fetch('http://127.0.0.1:4000/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))\""]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+    restart: unless-stopped
+    networks:
+      - niva
+
+  frontend:
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile
+    ports:
+      # Loopback only: do not expose the development stack to the LAN.
+      - "127.0.0.1:8080:80"
+    depends_on:
+      backend:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1/healthz >/dev/null 2>&1"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 10s
+    restart: unless-stopped
+    networks:
+      - niva
+
+volumes:
+  niva_pgdata:
+  niva_uploads:
+
+networks:
+  niva:
+    driver: bridge

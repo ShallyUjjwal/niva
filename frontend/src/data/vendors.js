@@ -178,21 +178,18 @@ export function getVendorsForPlant(plantId, vendorsData = VENDORS_DATA) {
 }
 
 // ============================================================
-// VENDOR PORTAL: auth, onboarding, dashboard, plant management
+// Vendor catalog helpers (seeded data + localStorage prototypes)
 // ============================================================
-// This is a fully frontend simulation of the vendor-side of the
-// marketplace (registration, login, store editing, plant CRUD).
-// It persists to localStorage so a vendor's data survives a
-// page reload, since there is no real backend yet. All of this
-// is designed to be swapped for real API calls later without
-// touching the UI components (they only call the functions
-// exported from this file).
+// Prototype-era vendor helpers kept for the seed scripts and the profile /
+// listing prototype paths. Authentication is NOT here: the real vendor portal
+// signs in through lib/vendorsApi.js against the API. The old in-browser
+// credential list, its demo passwords and the login/registration functions
+// that consumed it were removed — nothing imported them and they kept a
+// published password in the source tree.
 
-const LS_SESSION = 'urvana_vendor_session';
 const LS_DYNAMIC_VENDORS = 'urvana_vendor_dynamic_accounts';
 const LS_DYNAMIC_LISTINGS = 'urvana_vendor_dynamic_listings';
 const LS_VENDOR_OVERRIDES = 'urvana_vendor_profile_overrides';
-const LS_VENDOR_CREDS = 'urvana_vendor_credentials';
 
 function readLS(key, fallback) {
   try {
@@ -210,13 +207,6 @@ function writeLS(key, value) {
   }
 }
 
-// Demo credentials so you can log into the two "seeded" vendor
-// stores without registering a new one.
-const SEED_VENDOR_CREDS = [
-  { email: 'greenleaf@niva.com', password: 'demo1234', vendorId: 'green-leaf-nursery' },
-  { email: 'urbanplants@niva.com', password: 'demo1234', vendorId: 'urban-plants-co' },
-];
-
 export function getAllVendors() {
   const dynamic = readLS(LS_DYNAMIC_VENDORS, []);
   const overrides = readLS(LS_VENDOR_OVERRIDES, {});
@@ -232,95 +222,6 @@ export function updateVendorProfile(vendorId, updates) {
   overrides[vendorId] = { ...(overrides[vendorId] || {}), ...updates };
   writeLS(LS_VENDOR_OVERRIDES, overrides);
   return getVendorById(vendorId);
-}
-
-// --- Session ---
-
-export function getVendorSession() {
-  const session = readLS(LS_SESSION, null);
-  if (!session) return null;
-  const vendor = getVendorById(session.vendorId);
-  return vendor;
-}
-
-export function vendorLogout() {
-  try { window.localStorage.removeItem(LS_SESSION); } catch (e) {}
-}
-
-export function vendorLogin(email, password) {
-  const creds = [...SEED_VENDOR_CREDS, ...readLS(LS_VENDOR_CREDS, [])];
-  const match = creds.find(
-    c => c.email.trim().toLowerCase() === email.trim().toLowerCase() && c.password === password
-  );
-  if (!match) {
-    return { success: false, error: 'Incorrect email or password.' };
-  }
-  const vendor = getVendorById(match.vendorId);
-  if (!vendor) {
-    return { success: false, error: 'This vendor account no longer exists.' };
-  }
-  writeLS(LS_SESSION, { vendorId: vendor.id, email: match.email });
-  return { success: true, vendor };
-}
-
-// --- Onboarding / Registration ---
-
-function slugify(text) {
-  return text
-    .toLowerCase()
-    .trim()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/(^-|-$)/g, '');
-}
-
-export function registerVendor(formData) {
-  const creds = readLS(LS_VENDOR_CREDS, []);
-  const emailTaken = [...SEED_VENDOR_CREDS, ...creds].some(
-    c => c.email.trim().toLowerCase() === formData.email.trim().toLowerCase()
-  );
-  if (emailTaken) {
-    return { success: false, error: 'An account with this email already exists.' };
-  }
-
-  const baseId = slugify(formData.businessName) || 'vendor';
-  const id = `${baseId}-${Date.now().toString(36).slice(-5)}`;
-
-  const newVendor = {
-    id,
-    slug: id,
-    businessName: formData.businessName,
-    ownerName: formData.ownerName,
-    tagline: formData.tagline?.trim() || 'New on NIVA',
-    description: formData.description?.trim() || `${formData.businessName} recently joined NIVA and is setting up their store.`,
-    rating: 0,
-    reviewsCount: 0,
-    distanceKm: formData.distanceKm ? Number(formData.distanceKm) : 2.5,
-    address: formData.address,
-    area: formData.area,
-    city: formData.city || 'Noida',
-    pincode: formData.pincode || '',
-    latitude: 28.55,
-    longitude: 77.37,
-    openingHours: formData.openingHours || '9:00 AM – 7:00 PM',
-    isOpenNow: true,
-    phone: formData.phone,
-    whatsapp: formData.whatsapp?.trim() || formData.phone,
-    verified: false,
-    verificationStatus: 'pending',
-    deliveryAvailable: !!formData.deliveryAvailable,
-    pickupAvailable: !!formData.pickupAvailable,
-    coverImage: 'https://images.unsplash.com/photo-1416879595882-3373a0480b5b?auto=format&fit=crop&w=1200&q=80',
-    logoImage: 'https://images.unsplash.com/photo-1509587584298-0f3b3a3a1797?auto=format&fit=crop&w=200&q=80',
-    tags: ['New Seller', 'Pending Verification'],
-    createdAt: Date.now(),
-  };
-
-  const dynamicVendors = readLS(LS_DYNAMIC_VENDORS, []);
-  writeLS(LS_DYNAMIC_VENDORS, [...dynamicVendors, newVendor]);
-  writeLS(LS_VENDOR_CREDS, [...creds, { email: formData.email, password: formData.password, vendorId: id }]);
-  writeLS(LS_SESSION, { vendorId: id, email: formData.email });
-
-  return { success: true, vendor: newVendor };
 }
 
 // --- Vendor plant management (CRUD) ---

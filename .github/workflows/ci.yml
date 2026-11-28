@@ -1,0 +1,118 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [master, main]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  NODE_ENV: test
+  # Disposable CI database. Every test harness refuses anything else.
+  DATABASE_URL: postgres://niva:niva@127.0.0.1:5433/niva_e2e
+  PGPASSWORD: niva
+
+jobs:
+  verify:
+    name: Verify (tests, build, browser)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_USER: niva
+          POSTGRES_PASSWORD: niva
+          POSTGRES_DB: niva
+        ports:
+          - 5433:5432
+        options: >-
+          --health-cmd "pg_isready -U niva -d niva"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Audit (full)
+        run: npm audit --audit-level=high
+
+      - name: Audit (production only)
+        run: npm audit --omit=dev --audit-level=high
+
+      - name: Database guard unit tests
+        run: npm run test:e2e-safety
+
+      - name: Backend isolated suite (creates + drops its own niva_test_* database)
+        run: bash backend/test/run-isolated.sh
+
+      - name: JWT and configuration tests
+        run: |
+          cd backend
+          node test/jwt-config.test.mjs
+          node test/demo-seed-guard.test.mjs
+
+      - name: Frontend lint
+        run: npm run lint
+
+      - name: Frontend production build
+        run: npm run build
+
+      - name: Install Playwright Chromium
+        run: npx playwright install --with-deps chromium
+
+      - name: Browser E2E (isolated niva_e2e database, mock AI provider)
+        run: npm run test:browser
+
+      - name: Verify databases were cleaned up
+        if: always()
+        run: |
+          set -euo pipefail
+          left=$(psql -h 127.0.0.1 -p 5433 -U niva -d postgres -At \
+            -c "select count(*) from pg_database where datname like 'niva_e2e%' or datname like 'niva_test_%'")
+          echo "leftover disposable databases: $left"
+          test "$left" = "0"
+
+      - name: Upload Playwright report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report
+          path: e2e/report/
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Upload failure artifacts (screenshots, traces, video)
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-failure-artifacts
+          path: test-results/
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Upload isolated backend logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: backend-test-logs
+          path: /tmp/niva-batch-e-*
+          if-no-files-found: ignore
+          retention-days: 7

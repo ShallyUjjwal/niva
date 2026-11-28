@@ -21,7 +21,7 @@ export async function applySchema(connectionString) {
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
-  const url = process.env.DATABASE_URL || 'postgres://niva:niva@localhost:5433/niva';
+  const url = (process.env.DATABASE_URL || (() => { throw new Error('DATABASE_URL is required. Batch I2d removed the silent localhost fallback; see database/README.md.'); })());
   applySchema(url)
     .then(() => { console.log('✅ schema.sql applied'); process.exit(0); })
     .catch((err) => { console.error('❌', err.message); process.exit(1); });

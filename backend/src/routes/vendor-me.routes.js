@@ -1,7 +1,10 @@
 import { Router } from 'express';
 import { pool } from '../db.js';
 import { ah, requireAuth, requireRole } from '../middleware/auth.js';
-import { uploadImage } from '../middleware/upload.js';
+import { uploadImage, newImageKey, verifyImageContent } from '../middleware/upload.js';
+import { getStorage } from '../storage/index.js';
+import { storageRef } from '../storage/keys.js';
+import { uploadLimiter } from '../middleware/rateLimit.js';
 
 const router = Router();
 
@@ -48,6 +51,20 @@ router.patch('/me', ...vnd, ah(async (req, res) => {
     coverImage: 'cover_image_url', logoImage: 'logo_image_url',
   };
 
+  for (const key of ['deliveryAvailable', 'pickupAvailable']) {
+    if (b[key] !== undefined && typeof b[key] !== 'boolean') {
+      return res.status(400).json({ error: `${key} must be true or false.` });
+    }
+  }
+  for (const key of ['latitude', 'longitude']) {
+    if (b[key] === undefined || b[key] === null || b[key] === '') continue;
+    const n = Number(b[key]);
+    const limit = key === 'latitude' ? 90 : 180;
+    if (!Number.isFinite(n) || Math.abs(n) > limit) {
+      return res.status(400).json({ error: `${key} must be a valid coordinate.` });
+    }
+  }
+
   const sets = [];
   const params = [];
   const bind = (col, val) => { params.push(val); sets.push(`${col} = $${params.length}`); };
@@ -81,18 +98,41 @@ router.patch('/me', ...vnd, ah(async (req, res) => {
 // POST /api/vendors/me/cover-image  |  POST /api/vendors/me/logo-image
 // multipart/form-data with field name "image"
 // -------------------------------------------------------------------------
-router.post('/me/cover-image', ...vnd, uploadImage, ah(async (req, res) => {
+async function storeVendorImage(req, column) {
+  const key = newImageKey(req.file.mimetype);
+  await getStorage().put(key, req.file.buffer, { contentType: req.file.mimetype });
+  const url = storageRef(key);
+  try {
+    await pool.query(`update vendors set ${column} = $1 where user_id = $2`, [url, req.user.sub]);
+  } catch (err) {
+    // The row was not updated, so the new object is unreferenced: remove it
+    // rather than leaving an orphan in storage.
+    await getStorage().delete(key).catch(() => {});
+    throw err;
+  }
+  return url;
+}
+
+router.post('/me/cover-image', ...vnd, uploadLimiter, uploadImage, verifyImageContent, ah(async (req, res) => {
   if (!req.file) return res.status(400).json({ error: 'No image file provided.' });
-  const url = `/uploads/${req.file.filename}`;
-  await pool.query('update vendors set cover_image_url = $1 where user_id = $2', [url, req.user.sub]);
-  res.json({ ok: true, url });
+  try {
+    res.json({ ok: true, url: await storeVendorImage(req, 'cover_image_url') });
+  } catch (err) {
+    if (err?.name !== 'StorageError') throw err;
+    console.error('[vendors] cover image storage failed:', err?.message || 'unknown error');
+    res.status(503).json({ error: 'Image storage is unavailable.' });
+  }
 }));
 
-router.post('/me/logo-image', ...vnd, uploadImage, ah(async (req, res) => {
+router.post('/me/logo-image', ...vnd, uploadLimiter, uploadImage, verifyImageContent, ah(async (req, res) => {
   if (!req.file) return res.status(400).json({ error: 'No image file provided.' });
-  const url = `/uploads/${req.file.filename}`;
-  await pool.query('update vendors set logo_image_url = $1 where user_id = $2', [url, req.user.sub]);
-  res.json({ ok: true, url });
+  try {
+    res.json({ ok: true, url: await storeVendorImage(req, 'logo_image_url') });
+  } catch (err) {
+    if (err?.name !== 'StorageError') throw err;
+    console.error('[vendors] logo image storage failed:', err?.message || 'unknown error');
+    res.status(503).json({ error: 'Image storage is unavailable.' });
+  }
 }));
 
 export default router;

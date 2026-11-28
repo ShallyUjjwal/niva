@@ -1,18 +1,56 @@
-import React from 'react';
+import React, { useState, useEffect } from 'react';
 import { useGarden } from '../../context/GardenContext';
 import { QUICK_DISCOVERY_CATEGORIES } from '../../data/categories';
+import * as api from '../../lib/api';
 import { ArrowRight, Sparkles } from 'lucide-react';
+
+// UI collection id → DB category slug (mirrors ShopView's CATEGORY_SLUGS).
+// Used only to look up the REAL inventory count per collection.
+const COLLECTION_SLUGS = {
+  indoor: 'indoor-plants',
+  balcony: 'outdoor-plants',
+  'low-light': 'indoor-plants',
+  flowering: 'flowering-plants',
+  beginner: 'indoor-plants',
+  'herbs-seeds': 'herbs',
+};
 
 export default function QuickDiscovery() {
   const { setActiveTab, setSearchQuery } = useGarden();
 
+  // Real per-category inventory counts from the backend. Until they arrive
+  // (or if the request fails) no number is shown — the card never displays an
+  // invented variety count.
+  const [countsBySlug, setCountsBySlug] = useState(null);
+  useEffect(() => {
+    let cancelled = false;
+    api.getCategories()
+      .then(cats => {
+        if (cancelled) return;
+        const map = {};
+        for (const c of cats) if (c.slug) map[c.slug] = c.plant_count;
+        setCountsBySlug(map);
+      })
+      .catch(() => { /* counts stay hidden */ });
+    return () => { cancelled = true; };
+  }, []);
+
+  const countLabel = (cat) => {
+    const slug = COLLECTION_SLUGS[cat.id];
+    const n = countsBySlug && slug ? countsBySlug[slug] : undefined;
+    if (!slug || n === undefined || n === null) return null;
+    if (n === 0) return null; // never advertise an empty collection
+    return `${n} plant${n === 1 ? '' : 's'}`;
+  };
+
   const handleCategoryClick = (cat) => {
-    if (cat.id === 'herbs-seeds') {
-      setActiveTab('seeds');
-    } else {
-      setSearchQuery(cat.title.toLowerCase());
-      setActiveTab('shop');
-    }
+    // One-shot preset consumed by ShopView on mount (same pattern as the
+    // footer sort deep-links) — the card lands on the shop WITH this
+    // collection's real filter applied instead of a search term that
+    // matches nothing.
+    try { window.sessionStorage.setItem('niva.shop.preset', cat.id); } catch { /* private mode */ }
+    setSearchQuery('');
+    setActiveTab('shop');
   };
 
   return (
@@ -34,7 +72,7 @@ export default function QuickDiscovery() {
           </div>
 
           <button
-            onClick={() => setActiveTab('shop')}
+            onClick={() => { setSearchQuery(''); setActiveTab('shop'); }}
             className="btn btn-secondary btn-sm"
           >
             View All Catalog <ArrowRight size={15} />
@@ -62,7 +100,7 @@ export default function QuickDiscovery() {
             >
               {/* Background Image */}
               <img
-                src={cat.image}
+                src={api.assetUrl(cat.image)}
                 alt={cat.title}
                 style={{
                   width: '100%',
@@ -104,7 +142,7 @@ export default function QuickDiscovery() {
                 color: '#FFFFFF'
               }}>
                 <div style={{ fontSize: '0.75rem', color: '#A9B89F', fontWeight: '600', marginBottom: '2px' }}>
-                  {cat.count}
+                  {countLabel(cat)}
                 </div>
                 <h3 style={{
                   fontFamily: 'var(--font-serif)',

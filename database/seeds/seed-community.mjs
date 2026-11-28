@@ -1,7 +1,7 @@
 import pg from 'pg';
 
 const pool = new pg.Pool({
-  connectionString: process.env.DATABASE_URL || 'postgres://niva:niva@localhost:5433/niva',
+  connectionString: (process.env.DATABASE_URL || (() => { throw new Error('DATABASE_URL is required. Batch I2d removed the silent localhost fallback; see database/README.md.'); })()),
   // Windows-locale Postgres may default to WIN1252 client encoding, which
   // chokes on emoji/₹ in the seed copy. Force UTF8 at connect time.
   options: '-c client_encoding=UTF8',

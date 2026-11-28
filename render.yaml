@@ -1,0 +1,91 @@
+# Render Blueprint — single-origin NIVA service (Docker).
+#
+# This file describes resources only. It does not deploy, migrate or provision
+# anything. The PostgreSQL database is managed separately in Render (or another
+# provider) and connected through DATABASE_URL. Uploads do NOT use a Render
+# disk: STORAGE_DRIVER=s3 writes to a private external bucket (see
+# docs/STORAGE.md). A container filesystem is ephemeral.
+#
+# Required owner actions before the first deploy:
+#   • create the PostgreSQL instance and paste its internal URL into DATABASE_URL
+#   • create the private bucket and set the S3_* values
+#   • set ALLOWED_ORIGIN to the exact frontend origin
+#   • take and verify a backup before running migrations
+services:
+  - type: web
+    name: niva
+    runtime: docker
+    plan: starter
+    # Build context is the monorepo root so the image can build the SPA and
+    # copy shared migration tooling; the Dockerfile lives under backend/.
+    dockerContext: .
+    dockerfilePath: ./backend/Dockerfile
+    healthCheckPath: /health
+    autoDeployTrigger: "off"
+    maxShutdownDelaySeconds: 30
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: DATABASE_URL
+        sync: false
+        # Use the INTERNAL Render URL here. The private network does not need TLS.
+      - key: DATABASE_SSL
+        value: "false"
+      - key: DATABASE_POOL_MAX
+        value: "10"
+      - key: JWT_SECRET
+        generateValue: true
+      - key: JWT_EXPIRES_IN
+        value: 7d
+      - key: ALLOWED_ORIGIN
+        sync: false
+      - key: TRUST_PROXY_HOPS
+        value: "1"
+      - key: PAYMENTS_LIVE
+        value: "false"
+      - key: PAYMENT_PROVIDER
+        value: disabled
+      # Set these only after provider credentials are approved and
+      # PAYMENTS_LIVE is deliberately switched on.
+      - key: RAZORPAY_KEY_ID
+        sync: false
+      - key: RAZORPAY_KEY_SECRET
+        sync: false
+      - key: RAZORPAY_WEBHOOK_SECRET
+        sync: false
+      - key: APP_PUBLIC_URL
+        sync: false
+      - key: EMAIL_PROVIDER
+        value: disabled
+      - key: RESEND_API_KEY
+        sync: false
+      - key: EMAIL_FROM
+        sync: false
+      - key: REQUIRE_EMAIL_VERIFICATION
+        value: "false"
+      - key: OBSERVABILITY_WEBHOOK_URL
+        sync: false
+      # Private object storage. The bucket must block public access.
+      - key: STORAGE_DRIVER
+        value: s3
+      - key: S3_BUCKET
+        sync: false
+      - key: S3_REGION
+        sync: false
+      - key: S3_ENDPOINT
+        sync: false
+      - key: S3_FORCE_PATH_STYLE
+        value: "false"
+      - key: S3_ACCESS_KEY_ID
+        sync: false
+      - key: S3_SECRET_ACCESS_KEY
+        sync: false
+      # Container-local fallback only; never treated as persistent storage.
+      - key: UPLOAD_DIR
+        value: /tmp/niva-uploads
+      # Optional server-side AI credentials; leave unset for the honest
+      # AI-not-configured state.
+      - key: LEONARDO_API_KEY
+        sync: false
+      - key: HF_TOKEN
+        sync: false

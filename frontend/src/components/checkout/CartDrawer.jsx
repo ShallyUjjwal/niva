@@ -1,5 +1,6 @@
 import React from 'react';
 import { useGarden } from '../../context/GardenContext';
+import { assetUrl } from '../../lib/api';
 import { 
   X, 
   Trash2, 
@@ -26,16 +27,15 @@ export default function CartDrawer() {
     cartDeliveryFee, 
     cartTotal, 
     cartCount,
-    setIsCheckoutModalOpen,
+    requestCheckout,
     setActiveTab 
   } = useGarden();
 
   if (!isCartOpen) return null;
 
-  const handleCheckoutClick = () => {
-    setIsCartOpen(false);
-    setIsCheckoutModalOpen(true);
-  };
+  // Auth-gated: guests get the login modal with the cart preserved; after a
+  // successful sign-in checkout re-opens automatically (see GardenContext).
+  const handleCheckoutClick = () => requestCheckout();
 
   const freeDeliveryThreshold = 1499;
   const progressToFreeDelivery = Math.min(100, (cartSubtotal / freeDeliveryThreshold) * 100);
@@ -115,7 +115,7 @@ export default function CartDrawer() {
                 }}
               >
                 <img
-                  src={item.image}
+                  src={assetUrl(item.image)}
                   alt={item.name}
                   style={{ width: '64px', height: '64px', borderRadius: 'var(--radius-sm)', objectFit: 'cover' }}
                 />

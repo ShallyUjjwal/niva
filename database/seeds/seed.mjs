@@ -11,28 +11,53 @@
 //    (or just `npm run seed` after setting DATABASE_URL in .env)
 //
 //  Safe to re-run — every write is an upsert.
+//
+//  ADMIN: this script no longer creates a default-password administrator.
+//  A published demo login used to be seeded and force-promoted on every run
+//  — anyone reading the repo owned the platform. Set ADMIN_EMAIL +
+//  ADMIN_PASSWORD (min 12 chars) to create one, or use the operator script:
+//  node backend/scripts/create-admin.mjs <email> [--create].
+//  An existing account is never promoted or re-passworded by this script.
+//
+//  DEMO ACCOUNTS: vendor storefronts and their reviewer customers are demo
+//  logins, so they are disabled by default and their password is never
+//  stored in this file. Opt in for a development database with:
+//      ENABLE_DEMO_ACCOUNTS=true DEMO_ACCOUNT_PASSWORD=<8+ chars> npm run seed
+//  NODE_ENV=production refuses this even when the flag is set (see
+//  ./demoAccounts.mjs). No account is ever created with a built-in password.
 // =====================================================================
 
-import 'dotenv/config';
+import dotenv from 'dotenv';
 import pg from 'pg';
 import bcrypt from 'bcryptjs';
 
-// Match dev-db.mjs: when DATABASE_URL isn't configured, target the
-// zero-setup embedded database that `npm start` launches.
-process.env.DATABASE_URL ||= 'postgres://niva:niva@localhost:5433/niva';
+// THE OPERATOR'S SHELL ENVIRONMENT, captured before .env is merged in.
+//
+// Demo accounts may only be enabled by a variable that is actually present in
+// the shell (prefixed on the command line or exported). A value that exists
+// only in backend/.env must NOT switch them on: a copied .env, or a stale line
+// left behind months ago, would otherwise silently publish demo logins.
+const SHELL_ENV_KEYS = new Set(Object.keys(process.env));
+dotenv.config({ quiet: true });
+
+// Batch I2d: no silent fallback. The script writes to whichever database
+// DATABASE_URL names; an absent URL used to target the embedded dev database
+// by accident, which is precisely how a seed run reaches the wrong cluster.
+if (!process.env.DATABASE_URL) {
+  console.error('✗ DATABASE_URL is required — Batch I2d removed the silent localhost fallback (see database/README.md).');
+  process.exit(1);
+}
+import {
+  DEMO_VENDOR_EMAILS, DEMO_CUSTOMER_ACCOUNTS,
+  demoAccountPolicy, demoAccountSummaryLines,
+  upsertDemoVendorUsers, upsertDemoCustomers,
+} from './demoAccounts.mjs';
 import { PLANTS_DATA } from '../../frontend/src/data/mockData.js';
 import { VENDORS_DATA, VENDOR_LISTINGS } from '../../frontend/src/data/vendors.js';
 import { CITIES_MOCK, SOCIETIES_MOCK } from '../../frontend/src/data/categories.js';
 
 const { Pool } = pg;
 const pool = new Pool({ connectionString: process.env.DATABASE_URL });
-
-const VENDOR_CREDENTIALS = {
-  'green-leaf-nursery': { email: 'greenleaf@niva.com', password: 'demo1234' },
-  'urban-plants-co': { email: 'urbanplants@niva.com', password: 'demo1234' },
-  'garden-house': { email: 'gardenhouse@niva.com', password: 'demo1234' },
-  'the-potting-shed': { email: 'pottingshed@niva.com', password: 'demo1234' },
-};
 
 const CATEGORY_MAP = {
   indoor: 'indoor-plants',
@@ -57,11 +82,12 @@ const GALLERY_POOL = [
   'photo-1520302630591-fd1c66edc19d', 'photo-1614594975525-e45190c55d0b',
 ].map(id => `https://images.unsplash.com/${id}?auto=format&fit=crop&w=1200&q=80`);
 
-const AVAILABILITY_MAP = {
-  'In Stock': 'in_stock',
-  'Low Stock': 'low_stock',
-  'Out of Stock': 'out_of_stock',
-};
+// Availability is DERIVED from the unit count by the backend's single band
+// rule — no local copies. The mock catalog's hand-written labels disagreed
+// with their own stock (zz-plant-emerald: 5 units "In Stock", fiddle-leaf-fig:
+// 3 units "In Stock"), which put rows in a band contradiction the API could
+// never have produced itself.
+import { availabilityForQty } from '../../backend/src/catalog/availability.js';
 
 function cleanCityName(name) {
   return name.replace(/\s+\d{5,6}$/, '').trim();
@@ -131,21 +157,26 @@ const DEFAULT_OPENING_HOURS = {
   sun: { open: '09:00', close: '19:00', closed: false },
 };
 
-async function seedVendors() {
+async function seedVendors(policy) {
   console.log('\n🏪 Vendor accounts & storefronts...');
+  if (!policy.enabled) {
+    console.log(`   ⏭  skipped — ${policy.reason}`);
+    console.log('      Enable with: ENABLE_DEMO_ACCOUNTS=true DEMO_ACCOUNT_PASSWORD=<8+ chars> npm run seed');
+    return {};
+  }
+
+  // One shared password for every demo login, taken from the environment by
+  // demoAccounts.mjs. This module never contains a password literal.
+  const accounts = VENDORS_DATA
+    .map((v) => ({ jsId: v.id, email: DEMO_VENDOR_EMAILS[v.id], fullName: v.ownerName, phone: v.phone }))
+    .filter((a) => a.email);
+  const userIdByJsId = await upsertDemoVendorUsers(pool, accounts, policy);
+
   const vendorDbIdByJsId = {};
 
   for (const v of VENDORS_DATA) {
-    const creds = VENDOR_CREDENTIALS[v.id];
-    if (!creds) { console.log(`   ⚠ no credentials for "${v.id}", skipped`); continue; }
-
-    const passwordHash = await bcrypt.hash(creds.password, 10);
-    const { rows: userRows } = await pool.query(
-      `insert into users (email, password_hash, role, full_name, phone) values ($1,$2,'vendor',$3,$4)
-       on conflict (email) do update set full_name = excluded.full_name returning id`,
-      [creds.email, passwordHash, v.ownerName, v.phone]
-    );
-    const userId = userRows[0].id;
+    const userId = userIdByJsId[v.id];
+    if (!userId) { console.log(`   ⚠ no demo login defined for "${v.id}", skipped`); continue; }
 
     const openingHours = parseOpeningHours(v.openingHours) || DEFAULT_OPENING_HOURS;
     const { rows: vendorRows } = await pool.query(
@@ -166,7 +197,8 @@ async function seedVendors() {
     );
 
     vendorDbIdByJsId[v.id] = vendorRows[0].id;
-    console.log(`   ✓ ${v.businessName}  →  login: ${creds.email} / ${creds.password}`);
+    // Email only — the password is never echoed, not even in development.
+    console.log(`   ✓ ${v.businessName}  →  login: ${DEMO_VENDOR_EMAILS[v.id]}`);
   }
 
   return vendorDbIdByJsId;
@@ -196,7 +228,7 @@ async function seedPlants(vendorDbIdByJsId) {
         vendorId, categoryId, plant.name, plant.id, plant.description ?? null,
         listing.price,
         plant.originalPrice && plant.originalPrice > listing.price ? plant.originalPrice : null,
-        AVAILABILITY_MAP[listing.availability] ?? 'in_stock', listing.quantity,
+        availabilityForQty(listing.quantity), listing.quantity,
         plant.light ?? null, plant.water ?? null, plant.difficulty ?? null, plant.size ?? null,
         plant.category === 'balcony' ? 'outdoor' : 'indoor',
         plant.rating ?? 0, plant.reviewsCount ?? 0,
@@ -263,25 +295,14 @@ async function seedInstallers(vendorDbIdByJsId) {
   }
 }
 
-async function seedPlantReviews() {
+async function seedPlantReviews(policy) {
   console.log('\n⭐ Plant reviews...');
-  const demoCustomers = [
-    { email: 'asha@example.com', name: 'Asha Verma' },
-    { email: 'karan@example.com', name: 'Karan Malhotra' },
-    { email: 'meera@example.com', name: 'Meera Iyer' },
-  ];
-  const passwordHash = await bcrypt.hash('demo1234', 10);
-  const customerIds = {};
-  for (const c of demoCustomers) {
-    const { rows } = await pool.query(
-      `insert into users (email, password_hash, role, full_name)
-       values ($1,$2,'customer',$3)
-       on conflict (email) do update set full_name = excluded.full_name
-       returning id`,
-      [c.email, passwordHash, c.name]
-    );
-    customerIds[c.email] = rows[0].id;
+  if (!policy.enabled) {
+    // The reviewers are demo logins too, so they follow the same policy.
+    console.log(`   ⏭  skipped — ${policy.reason}`);
+    return;
   }
+  const customerIds = await upsertDemoCustomers(pool, DEMO_CUSTOMER_ACCOUNTS, policy);
 
   // [plantSlug, customerEmail, rating, comment]
   const REVIEWS = [
@@ -310,32 +331,82 @@ async function seedPlantReviews() {
   }
 }
 
+// Creates an administrator ONLY from explicit operator input, and never
+// touches an account that already exists. Previously this inserted a
+// hard-coded password and force-promoted whatever row held the address —
+// a privilege-escalation path in every seeded environment.
 async function seedAdmin() {
   console.log('\n🛡️  Admin account...');
-  const email = 'admin@niva.com';
-  const password = 'admin1234';
+  const email = (process.env.ADMIN_EMAIL || '').trim().toLowerCase();
+  const password = process.env.ADMIN_PASSWORD || '';
+
+  if (!email && !password) {
+    console.log('   ⏭  Skipped — no default admin is seeded by design.');
+    console.log('      Provision one explicitly (never commit the password):');
+    console.log('      ADMIN_PASSWORD=… node backend/scripts/create-admin.mjs <email> --create');
+    return;
+  }
+  if (!email || password.length < 12) {
+    throw new Error(
+      'Set BOTH ADMIN_EMAIL and ADMIN_PASSWORD (password ≥ 12 characters), or omit both to skip admin seeding.',
+    );
+  }
+
   const passwordHash = await bcrypt.hash(password, 10);
-  await pool.query(
+  const { rows } = await pool.query(
     `insert into users (email, password_hash, role, full_name)
      values ($1, $2, 'admin', 'NIVA Admin')
-     on conflict (email) do update set role = 'admin'`,
+     on conflict (email) do nothing
+     returning id`,
     [email, passwordHash]
   );
-  console.log(`   ✓ admin login: ${email} / ${password}`);
+  if (rows[0]) console.log(`   ✓ admin created: ${email} (password from ADMIN_PASSWORD)`);
+  else console.log(`   • ${email} already exists — left untouched (role and password unchanged).`);
 }
 
 async function main() {
   console.log('🚀 Seeding NIVA database...');
+
+  // Resolve the demo-account policy once, before any write. A misconfigured
+  // opt-in (flag on, password missing or too short) throws here: nothing is
+  // created rather than something being created with a guessable password.
+  let policy;
+  try {
+    policy = demoAccountPolicy(process.env, { shellKeys: SHELL_ENV_KEYS });
+  } catch (err) {
+    console.error(`\n❌ ${err.message}`);
+    console.error('   Demo accounts were NOT created.');
+    process.exit(1);
+  }
+  if (policy.production) {
+    console.log('\n🔒 Demo accounts: REFUSED. ' + policy.reason);
+    // Opting in *and* running with NODE_ENV=production is a misconfiguration,
+    // not a preference: stop instead of pretending the request was honoured.
+    if (policy.requested) {
+      console.error('\n❌ ENABLE_DEMO_ACCOUNTS was set in a production environment.');
+      console.error('   No demo accounts were created. Unset it for production seeding.');
+      await pool.end().catch(() => {});
+      process.exit(1);
+    }
+  } else if (!policy.enabled) {
+    console.log(`\n🔒 Demo accounts: ${policy.reason}`);
+  }
+
   await seedLocations();
   await seedAdmin();
-  const vendorDbIdByJsId = await seedVendors();
+  const vendorDbIdByJsId = await seedVendors(policy);
   await seedPlants(vendorDbIdByJsId);
   await seedInstallers(vendorDbIdByJsId);
-  await seedPlantReviews();
+  await seedPlantReviews(policy);
 
-  console.log('\n✅ Done. Logins:');
-  console.log('   admin@niva.com / admin1234  (platform admin)');
-  Object.values(VENDOR_CREDENTIALS).forEach(c => console.log(`   ${c.email} / ${c.password}`));
+  console.log('\n✅ Done.');
+  if (policy.enabled) {
+    console.log('   Demo logins created (development data only; password = DEMO_ACCOUNT_PASSWORD):');
+    demoAccountSummaryLines().forEach((line) => console.log(line));
+  } else {
+    console.log('   No demo accounts were created.');
+  }
+  console.log('   Admin: provision with backend/scripts/create-admin.mjs — no default admin exists.');
 
   await pool.end();
 }

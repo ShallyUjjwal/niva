@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { Ruler, User, Sofa, Maximize2, Sparkles, CheckCircle2 } from 'lucide-react';
+import { assetUrl } from '../../lib/api';
 
 export default function ScaleViewer({ plant }) {
   const [scaleMode, setScaleMode] = useState('human'); // 'human' | 'sofa' | 'balcony'
@@ -222,7 +223,7 @@ export default function ScaleViewer({ plant }) {
               transition: 'all 0.3s ease'
             }}>
               <img
-                src={plant.image}
+                src={assetUrl(plant.image)}
                 alt={plant.name}
                 style={{
                   width: '100%',

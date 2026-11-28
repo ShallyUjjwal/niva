@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { useGarden } from '../../context/GardenContext';
 import * as api from '../../lib/api';
 import * as vendorsApi from '../../lib/vendorsApi';
+import { isSoldOut } from '../../lib/availability';
 import {
   ChevronRight, Star, Heart, ShoppingBag, ChevronDown, Store, MapPin,
   Truck, Plus, Minus, Wrench,
@@ -101,7 +102,7 @@ function ReviewForm({ plantId, onPosted }) {
     try {
       await api.postReview({ plantId, rating: stars, comment: comment.trim() || null });
       setComment('');
-      showToast('Review posted ⭐', 'Thanks for helping other plant parents!');
+      // The new review appears in the list via onPosted() — no toast needed.
       onPosted();
     } catch (err) {
       showToast('Could not post review', err.message, 'error');
@@ -149,10 +150,16 @@ function ReviewForm({ plantId, onPosted }) {
 // ---------- page ----------
 
 export default function PlantDetailPage({ plantId }) {
-  const { setActiveTab, setSelectedVendorId, addToCart, wishlist, toggleWishlist, showToast, setIsCheckoutModalOpen } = useGarden();
+  const {
+    setActiveTab, setSelectedVendorId, addToCart, wishlist, toggleWishlist, buyNow, setActivePlantId,
+  } = useGarden();
   const [plant, setPlant] = useState(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(null);
+  // A deep link whose slug belongs to several nurseries is not an error: the
+  // API answers 409 with the listings, and the page asks which one is meant
+  // instead of quietly opening an arbitrary vendor's price and stock.
+  const [ambiguousListings, setAmbiguousListings] = useState(null);
   const [retryNonce, setRetryNonce] = useState(0);
   const [gallery, setGallery] = useState([]);
   const [activeImg, setActiveImg] = useState(0);
@@ -166,6 +173,7 @@ export default function PlantDetailPage({ plantId }) {
     setLoading(true);
     setLoadError(null);
     setPlant(null);
+    setAmbiguousListings(null);
     setQty(1);
     setActiveImg(0);
     api.getPlant(plantId)
@@ -211,7 +219,14 @@ export default function PlantDetailPage({ plantId }) {
             .catch(() => {});
         }
       })
-      .catch(err => { if (!cancelled) setLoadError(err.message || 'Could not load this plant.'); })
+      .catch(err => {
+        if (cancelled) return;
+        if (err.code === 'AMBIGUOUS_PLANT_SLUG' && Array.isArray(err.candidates)) {
+          setAmbiguousListings(err.candidates);
+          return;
+        }
+        setLoadError(err.message || 'Could not load this plant.');
+      })
       .finally(() => { if (!cancelled) setLoading(false); });
     return () => { cancelled = true; };
   }, [plantId, retryNonce]);
@@ -234,15 +249,47 @@ export default function PlantDetailPage({ plantId }) {
   };
 
   const handleBuyNow = () => {
-    // Checkout opens immediately — skip the redundant add-to-cart toast.
-    addToCart(plant, qty, 'plant', { silent: true });
-    setIsCheckoutModalOpen(true);
+    // Auth-gated direct purchase: guests are parked at login with product +
+    // quantity preserved, then returned to checkout (see GardenContext).
+    buyNow(plant, qty);
   };
 
   if (loading) {
     return (
       <div style={{ maxWidth: 600, margin: '90px auto', textAlign: 'center', color: MUTED }}>
         Loading plant…
+      </div>
+    );
+  }
+  if (ambiguousListings) {
+    return (
+      <div style={{ maxWidth: 720, margin: '90px auto', padding: '0 16px' }}>
+        <h2 style={{ marginBottom: 8 }}>This plant is sold by more than one nursery</h2>
+        <p style={{ color: MUTED, marginBottom: 20 }}>
+          Prices, stock and delivery are per nursery, so pick the one you want to order from.
+        </p>
+        <div style={{ display: 'grid', gap: 12 }}>
+          {ambiguousListings.map((c) => (
+            <button
+              key={c.id}
+              className="btn btn-secondary"
+              style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, textAlign: 'left' }}
+              onClick={() => setActivePlantId(c.id)}
+            >
+              <span>
+                <strong>{c.vendorName || 'Nursery'}</strong>
+                {c.vendorCity ? <span style={{ color: MUTED }}> · {c.vendorCity}</span> : null}
+                <span style={{ display: 'block', color: MUTED, fontSize: 13 }}>
+                  {isSoldOut(c) ? 'Out of stock' : `${c.quantity} in stock`}
+                </span>
+              </span>
+              <span style={{ fontWeight: 600 }}>₹{Number(c.price).toLocaleString('en-IN')}</span>
+            </button>
+          ))}
+        </div>
+        <div style={{ marginTop: 20 }}>
+          <button className="btn btn-secondary" onClick={() => setActiveTab('shop')}>Back to Shop</button>
+        </div>
       </div>
     );
   }
@@ -254,27 +301,52 @@ export default function PlantDetailPage({ plantId }) {
         </p>
         <div style={{ display: 'flex', gap: 8, justifyContent: 'center' }}>
           <button className="btn btn-primary" onClick={() => setRetryNonce(n => n + 1)}>Retry</button>
-          <button className="btn btn-secondary" onClick={() => setActiveTab('shop')}>Browse Plants</button>
+          <button className="btn btn-secondary" onClick={() => setActiveTab('shop')}>Browse Shop</button>
         </div>
       </div>
     );
   }
 
   const attrs = plant.attributes || {};
-  const outOfStock = plant.availability === 'Out of Stock' || plant.quantity === 0;
+  // Catalog rows share one table; adapt the detail copy to the product type.
+  const catalog = plant.categorySlug === 'seeds' ? 'seeds'
+    : plant.categorySlug === 'pots' ? 'pots' : 'plants';
+  const isPlant = catalog === 'plants';
+  const catalogLabel = catalog === 'seeds' ? 'Seeds' : catalog === 'pots' ? 'Pots' : 'Plants';
+  const aboutLabel = catalog === 'seeds' ? 'About this seed pack'
+    : catalog === 'pots' ? 'About this pot & supply' : 'About this plant';
+  const outOfStock = isSoldOut(plant);
   const lowStock = !outOfStock && plant.quantity > 0 && plant.quantity <= 5;
   const wishlisted = wishlist.includes(plant.id);
   const images = gallery.length ? gallery : [FALLBACK_IMG];
   const mainImage = images[Math.min(activeImg, images.length - 1)];
 
-  const careRows = [
+  // Plant-only care facts. Seeds/pots describe themselves through specs below
+  // (light/water/difficulty are null on those rows, and "Plant Care" would be
+  // the wrong heading for a planter).
+  const careRows = (isPlant ? [
     { icon: 'Light', value: plant.light },
     { icon: 'Water', value: plant.water },
     { icon: 'Difficulty', value: plant.difficulty },
     { icon: 'Size', value: plant.size },
-  ].filter(r => r.value);
+  ] : []).filter(r => r.value);
+
+  const catalogSpecRows = catalog === 'seeds' ? [
+    { label: 'Seed type', value: attrs.seedType },
+    { label: 'Pack size', value: attrs.seedCount },
+    { label: 'Germination', value: attrs.germinationPeriod },
+    { label: 'Growing season', value: attrs.growingSeason },
+    { label: 'Sunlight', value: attrs.sunlight },
+    { label: 'Harvest', value: attrs.expectedHarvest },
+    { label: 'Container', value: attrs.containerSuitability },
+  ] : catalog === 'pots' ? [
+    { label: 'Material', value: attrs.material },
+    { label: 'Drainage hole', value: attrs.drainageHole ? 'Yes' : 'No' },
+    { label: 'Matching saucer', value: attrs.matchingSaucer ? 'Included' : 'Not included' },
+  ] : [];
 
   const specRows = [
+    ...catalogSpecRows,
     { label: 'Botanical name', value: attrs.botanicalName },
     { label: 'Category', value: plant.categoryName || plant.category },
     { label: 'Size', value: plant.size },
@@ -292,7 +364,7 @@ export default function PlantDetailPage({ plantId }) {
         <div style={{ display: 'inline-flex', alignItems: 'center', gap: 7, fontSize: '0.7rem', letterSpacing: '0.12em', textTransform: 'uppercase', fontWeight: 600 }}>
           <button onClick={() => setActiveTab('home')} style={{ color: MUTED, background: 'none', border: 'none', cursor: 'pointer', padding: 0, font: 'inherit', letterSpacing: 'inherit', textTransform: 'inherit' }}>Home</button>
           <ChevronRight size={11} color={MUTED} />
-          <button onClick={() => setActiveTab('shop')} style={{ color: MUTED, background: 'none', border: 'none', cursor: 'pointer', padding: 0, font: 'inherit', letterSpacing: 'inherit', textTransform: 'inherit' }}>Plants</button>
+          <button onClick={() => setActiveTab('shop')} style={{ color: MUTED, background: 'none', border: 'none', cursor: 'pointer', padding: 0, font: 'inherit', letterSpacing: 'inherit', textTransform: 'inherit' }}>{catalogLabel}</button>
           <ChevronRight size={11} color={MUTED} />
           <span style={{ color: INK, maxWidth: 'min(220px, 35vw)', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{plant.name}</span>
         </div>
@@ -305,7 +377,7 @@ export default function PlantDetailPage({ plantId }) {
         <div style={{ maxWidth: 620 }}>
           <img
             key={mainImage}
-            src={mainImage}
+            src={api.assetUrl(mainImage)}
             alt={plant.name}
             style={{
               width: '100%', display: 'block', objectFit: 'cover',
@@ -324,7 +396,7 @@ export default function PlantDetailPage({ plantId }) {
                   onClick={() => setActiveImg(i)}
                   aria-label={`View image ${i + 1}`}
                 >
-                  <img src={url} alt="" />
+                  <img src={api.assetUrl(url)} alt="" />
                 </button>
               ))}
             </div>
@@ -480,7 +552,7 @@ export default function PlantDetailPage({ plantId }) {
 
         {/* about */}
         <div id="about" style={{ maxWidth: 720 }}>
-          <SectionTitle>About this plant</SectionTitle>
+          <SectionTitle>{aboutLabel}</SectionTitle>
           {attrs.botanicalName && (
             <p style={{ fontStyle: 'italic', color: MUTED, fontSize: '0.9rem', margin: '0 0 10px' }}>
               {attrs.botanicalName}
@@ -604,7 +676,7 @@ export default function PlantDetailPage({ plantId }) {
               <div>
                 <div style={{ fontWeight: 600, fontSize: '0.84rem', color: INK }}>Gardener & Maintenance</div>
                 <div style={{ fontSize: '0.74rem', color: MUTED }}>
-                  Book planting, pruning or ongoing care for this plant.
+                  Book planting, pruning or ongoing care for your home.
                 </div>
               </div>
               <button
@@ -666,7 +738,7 @@ export default function PlantDetailPage({ plantId }) {
                 style={{ cursor: 'pointer', textAlign: 'left', background: 'none', border: 'none', padding: 0 }}
               >
                 <img
-                  src={sp.gallery[0] || sp.image}
+                  src={api.assetUrl(sp.gallery[0] || sp.image)}
                   alt={sp.name}
                   style={{ width: '100%', aspectRatio: '3 / 4', objectFit: 'cover', display: 'block', borderRadius: 12, background: 'var(--bg-surface-subtle)' }}
                 />

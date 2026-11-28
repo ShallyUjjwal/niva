@@ -1,7 +1,8 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { useGarden } from '../../context/GardenContext';
 import * as vendorsApi from '../../lib/vendorsApi';
-import { SERVICES_DATA } from '../../data/mockData';
+import { getAllServices } from '../../lib/vendorServicesApi';
+import { assetUrl } from '../../lib/api';
 import {
   Search,
   MapPin,
@@ -29,10 +30,12 @@ function parseCoords(coordsStr) {
 }
 
 export default function VendorsListView() {
-  const { currentSociety, currentCity, setActiveTab, setSelectedVendorId, user, setActiveServiceForBooking, setIsBookingModalOpen } = useGarden();
+  const { currentSociety, currentCity, setActiveTab, setSelectedVendorId, user, setActiveServiceForBooking, setIsBookingModalOpen, setIsLocationModalOpen } = useGarden();
+  const societyId = currentSociety?.dbId || null;
   const [search, setSearch] = useState('');
   const [sortBy, setSortBy] = useState('distance');
   const [rawVendors, setRawVendors] = useState([]);
+  const [services, setServices] = useState([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(null);
 
@@ -41,9 +44,16 @@ export default function VendorsListView() {
     setLoading(true);
     setLoadError(null);
 
-    const origin = parseCoords(currentSociety?.coords);
+    // Real DB societies carry latitude/longitude; the legacy mock shape
+    // only has the "28.5355° N, …" string, so fall back to parsing it.
+    const origin = (currentSociety?.latitude != null && currentSociety?.longitude != null)
+      ? { lat: currentSociety.latitude, lng: currentSociety.longitude }
+      : parseCoords(currentSociety?.coords);
 
-    vendorsApi.getAllVendors(origin ? { lat: origin.lat, lng: origin.lng } : {})
+    vendorsApi.getAllVendors({
+      ...(origin ? { lat: origin.lat, lng: origin.lng } : {}),
+      societyId,
+    })
       .then(async (vendors) => {
         // Live mode already returns plantsListed from the nearby_vendors()
         // RPC; mock mode doesn't, so fill it in per-vendor in that case.
@@ -58,7 +68,18 @@ export default function VendorsListView() {
       .finally(() => { if (!cancelled) setLoading(false); });
 
     return () => { cancelled = true; };
-  }, [currentSociety]);
+  }, [currentSociety, societyId]);
+
+  // Real service offerings (from approved vendors) for the services strip —
+  // same live rows ServicesView/Explore render, so prices and availability
+  // match what booking actually enforces.
+  useEffect(() => {
+    let cancelled = false;
+    getAllServices({ societyId })
+      .then((rows) => { if (!cancelled) setServices(Array.isArray(rows) ? rows : []); })
+      .catch(() => { /* strip simply stays empty if the catalog is unreachable */ });
+    return () => { cancelled = true; };
+  }, [societyId]);
 
   const vendors = useMemo(() => {
     let list = [...rawVendors];
@@ -138,6 +159,17 @@ export default function VendorsListView() {
         </p>
       </div>
 
+      {!societyId && (
+        <div className="card-base" style={{ padding: '16px 20px', marginBottom: '18px', display: 'flex', gap: '12px', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between' }}>
+          <span style={{ fontSize: '0.88rem', color: 'var(--color-charcoal-muted)' }}>
+            Select your delivery location to see only stores that can serve you.
+          </span>
+          <button className="btn btn-primary btn-sm" onClick={() => setIsLocationModalOpen(true)}>
+            Choose location
+          </button>
+        </div>
+      )}
+
       {/* Search + Sort Bar */}
       <div style={{
         display: 'flex',
@@ -204,7 +236,7 @@ export default function VendorsListView() {
             {/* Cover Image */}
             <div style={{ position: 'relative', height: '140px', overflow: 'hidden' }}>
               <img
-                src={vendor.coverImage}
+                src={assetUrl(vendor.coverImage)}
                 alt={vendor.businessName}
                 style={{ width: '100%', height: '100%', objectFit: 'cover' }}
               />
@@ -305,7 +337,28 @@ export default function VendorsListView() {
 
       {vendors.length === 0 && (
         <div style={{ textAlign: 'center', padding: '60px 0', color: 'var(--color-charcoal-muted)' }}>
-          No vendors match "{search}". Try a different search.
+          {search.trim()
+            ? <>No vendors match "{search}". Try a different search.</>
+            : societyId
+              ? (
+                <>
+                  <p style={{ marginBottom: '12px', fontWeight: 600, color: 'var(--color-forest)' }}>
+                    No stores currently serve {currentSociety?.name}.
+                  </p>
+                  <p style={{ marginBottom: '14px' }}>Try another location to see the stores that can reach you.</p>
+                  <button className="btn btn-primary btn-sm" onClick={() => setIsLocationModalOpen(true)}>
+                    Change location
+                  </button>
+                </>
+              )
+              : (
+                <>
+                  <p style={{ marginBottom: '12px' }}>Select your location to see the stores that can serve you.</p>
+                  <button className="btn btn-primary btn-sm" onClick={() => setIsLocationModalOpen(true)}>
+                    Choose location
+                  </button>
+                </>
+              )}
         </div>
       )}
 
@@ -334,7 +387,7 @@ export default function VendorsListView() {
           gridTemplateColumns: 'repeat(auto-fill, minmax(min(280px, 100%), 1fr))',
           gap: '16px',
         }}>
-          {SERVICES_DATA.slice(0, 3).map(service => (
+          {services.slice(0, 3).map(service => (
             <button
               key={service.id}
               onClick={() => { setActiveServiceForBooking(service); setIsBookingModalOpen(true); }}
@@ -348,19 +401,19 @@ export default function VendorsListView() {
                 gap: '6px',
               }}
             >
-              <span className="badge badge-forest" style={{ alignSelf: 'flex-start' }}>{service.badge}</span>
+              <span className="badge badge-forest" style={{ alignSelf: 'flex-start' }}>{service.vendorName}</span>
               <h3 style={{ fontFamily: 'var(--font-serif)', fontSize: '1.08rem', color: 'var(--color-forest)', margin: 0 }}>
-                {service.title}
+                {service.emoji} {service.name}
               </h3>
               <p style={{ fontSize: '0.8rem', color: 'var(--color-charcoal-muted)', margin: 0, lineHeight: 1.45 }}>
-                {service.subtitle}
+                {service.description}
               </p>
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginTop: 'auto', paddingTop: '8px', borderTop: '1px solid var(--color-border)' }}>
                 <span style={{ fontSize: '0.78rem', color: 'var(--color-charcoal-muted)', display: 'inline-flex', alignItems: 'center', gap: '5px' }}>
-                  <Clock size={12} /> {service.duration}
+                  <Clock size={12} /> {service.durationLabel}
                 </span>
                 <span style={{ fontSize: '0.95rem', fontWeight: '800', color: 'var(--color-forest)' }}>
-                  from ₹{service.price}
+                  {service.priceType === 'starting' ? 'from ' : ''}₹{service.price}
                 </span>
               </div>
             </button>

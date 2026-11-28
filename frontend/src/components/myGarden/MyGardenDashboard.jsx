@@ -1,6 +1,8 @@
 import React, { useState } from 'react';
 import { useGarden } from '../../context/GardenContext';
 import { SUBSCRIPTIONS_DATA } from '../../data/mockData';
+import { assetUrl } from '../../lib/api';
+import GardenHistory from './GardenHistory';
 import { 
   Droplets, 
   Sparkles, 
@@ -24,17 +26,21 @@ export default function MyGardenDashboard() {
   const { 
     myGardenPlants, 
     waterPlant, 
+    waterAllPlants,
     fertilizePlant, 
     userBadges, 
     userSubscription, 
     setUserSubscription, 
     setActiveTab,
     addCustomPlantToGarden,
-    showToast 
+    addJournalEntry
   } = useGarden();
 
-  const [activeTabSub, setActiveTabSub] = useState('plants'); // 'plants' | 'journal' | 'badges' | 'subscription'
+  const [activeTabSub, setActiveTabSub] = useState('plants'); // 'plants' | 'journal' | 'badges' | 'subscription' | 'designs'
   const [selectedPlantForJournal, setSelectedPlantForJournal] = useState(myGardenPlants[0]);
+  // Read the journal plant back out of context so a newly added milestone
+  // photo renders immediately (the state copy above is a snapshot).
+  const journalPlant = myGardenPlants.find(p => p.id === selectedPlantForJournal?.id) || selectedPlantForJournal;
   const [isAddPlantOpen, setIsAddPlantOpen] = useState(false);
 
   // Quick stats
@@ -42,14 +48,21 @@ export default function MyGardenDashboard() {
   const plantsNeedingWater = myGardenPlants.filter(p => p.lastWateredDaysAgo >= p.waterEveryDays - 1);
   const avgHealth = Math.round(myGardenPlants.reduce((sum, p) => sum + (p.healthScore || 90), 0) / (totalPlants || 1));
 
-  const handleWaterAll = () => {
-    myGardenPlants.forEach(p => waterPlant(p.id));
-    showToast('All Plants Hydrated! 💦', 'All plants received fresh water.');
-  };
+  // One bulk update → one toast + one confetti (per-plant waterPlant()
+  // used to fire its own toast/confetti per card — a popup storm).
+  const handleWaterAll = () => waterAllPlants();
 
   const handleSubscribe = (subPlan) => {
+    // The active plan card updates in place — no toast.
     setUserSubscription(subPlan.name);
-    showToast('Subscription Updated! 🌿', `You are now on the ${subPlan.name} care plan.`);
+  };
+
+  // Add a real growth photo to the selected plant's journal.
+  const handleJournalPhoto = (file) => {
+    if (!file || !journalPlant) return;
+    const reader = new FileReader();
+    reader.onload = () => addJournalEntry(journalPlant.id, { image: String(reader.result) });
+    reader.readAsDataURL(file);
   };
 
   return (
@@ -126,12 +139,6 @@ export default function MyGardenDashboard() {
             >
               <Plus size={15} /> Add Your Plant
             </button>
-            <button
-              onClick={() => setActiveTab('shop')}
-              className="btn btn-primary btn-sm"
-            >
-              <Plus size={15} /> Adopt New Plant
-            </button>
           </div>
 
         </div>
@@ -165,7 +172,17 @@ export default function MyGardenDashboard() {
           >
             🛡️ Care Subscription ({userSubscription})
           </button>
+
+          <button
+            onClick={() => setActiveTabSub('designs')}
+            className={`filter-chip ${activeTabSub === 'designs' ? 'active' : ''}`}
+          >
+            🎨 AI Design History
+          </button>
         </div>
+
+        {/* AI garden designs saved to this account (generated in the builder). */}
+        {activeTabSub === 'designs' && <GardenHistory />}
 
         {/* =========================================================================
             TAB 1: MY DIGITAL PLANTS & WATERING TIMERS (Spec #21 & #36)
@@ -233,7 +250,7 @@ export default function MyGardenDashboard() {
                       {/* Top Row: Photo + Nickname */}
                       <div style={{ display: 'flex', gap: '14px', alignItems: 'center', marginBottom: '16px' }}>
                         <img
-                          src={plant.image}
+                          src={assetUrl(plant.image)}
                           alt={plant.name}
                           style={{ width: '68px', height: '68px', borderRadius: 'var(--radius-md)', objectFit: 'cover' }}
                         />
@@ -333,7 +350,7 @@ export default function MyGardenDashboard() {
               <div>
                 <span className="badge badge-forest">Visual Timeline</span>
                 <h3 style={{ fontFamily: 'var(--font-serif)', fontSize: '1.75rem', color: 'var(--color-forest)', marginTop: '4px' }}>
-                  Growth Journey of "{selectedPlantForJournal.nickname}"
+                  Growth Journey of "{journalPlant.nickname}"
                 </h3>
                 <p style={{ fontSize: '0.85rem', color: 'var(--color-charcoal-muted)' }}>
                   Documenting leaf fenestrations, repotting, and seasonal milestones.
@@ -362,7 +379,7 @@ export default function MyGardenDashboard() {
               gap: '24px',
               position: 'relative'
             }}>
-              {(selectedPlantForJournal.journal || []).map((entry, idx) => (
+              {(journalPlant.journal || []).map((entry, idx) => (
                 <div
                   key={idx}
                   style={{
@@ -384,7 +401,7 @@ export default function MyGardenDashboard() {
 
                   <div style={{ height: '220px', borderRadius: 'var(--radius-md)', overflow: 'hidden', marginBottom: '12px' }}>
                     <img
-                      src={entry.image}
+                      src={assetUrl(entry.image)}
                       alt={entry.day}
                       style={{ width: '100%', height: '100%', objectFit: 'cover' }}
                     />
@@ -399,12 +416,15 @@ export default function MyGardenDashboard() {
 
             {/* Add New Milestone Entry */}
             <div style={{ marginTop: '32px', textAlign: 'center', paddingTop: '24px', borderTop: '1px solid var(--color-border)' }}>
-              <button
-                onClick={() => showToast('Photo Added 📸', 'New growth milestone recorded for Monty!')}
-                className="btn btn-secondary"
-              >
-                <Camera size={16} /> Add Day {(selectedPlantForJournal.journal?.length || 1) * 30 + 30} Progress Photo
-              </button>
+              <label className="btn btn-secondary" style={{ cursor: 'pointer' }}>
+                <Camera size={16} /> Add Day {(journalPlant.journal?.length || 1) * 30 + 30} Progress Photo
+                <input
+                  type="file"
+                  accept="image/*"
+                  style={{ display: 'none' }}
+                  onChange={(e) => { handleJournalPhoto(e.target.files?.[0]); e.target.value = ''; }}
+                />
+              </label>
             </div>
           </div>
         )}
@@ -496,85 +516,55 @@ export default function MyGardenDashboard() {
                 Keep Your Garden Happy
               </h2>
               <p style={{ fontSize: '0.9rem', color: 'var(--color-charcoal-muted)', marginTop: '4px' }}>
-                Monthly expert gardener visits, seasonal pruning, organic fertilizers, and free plant replacement guarantee.
+                Monthly expert gardener visits, seasonal pruning, organic fertilizers, and a plant replacement guarantee.
               </p>
             </div>
 
-            <div style={{
-              display: 'grid',
-              gridTemplateColumns: 'repeat(auto-fit, minmax(min(300px, 100%), 1fr))',
-              gap: '24px'
-            }}>
+            <div className="niva-sub-grid">
               {SUBSCRIPTIONS_DATA.map(sub => {
                 const isActive = userSubscription === sub.name;
                 return (
                   <div
                     key={sub.id}
-                    className="card-base"
-                    style={{
-                      padding: '32px 28px',
-                      display: 'flex',
-                      flexDirection: 'column',
-                      justifyContent: 'space-between',
-                      border: sub.popular ? '2px solid var(--color-forest)' : '1px solid var(--color-border)',
-                      position: 'relative'
-                    }}
+                    className={`niva-sub-card ${sub.popular ? 'niva-sub-popular' : ''} ${isActive ? 'niva-sub-active' : ''}`}
                   >
-                    {sub.popular && (
-                      <div style={{
-                        position: 'absolute',
-                        top: '-12px',
-                        left: '50%',
-                        transform: 'translateX(-50%)',
-                        background: 'var(--color-terracotta)',
-                        color: '#FFF',
-                        padding: '3px 14px',
-                        borderRadius: 'var(--radius-full)',
-                        fontSize: '0.72rem',
-                        fontWeight: '800',
-                        textTransform: 'uppercase',
-                        letterSpacing: '0.05em'
-                      }}>
-                        Most Popular in Noida
-                      </div>
-                    )}
+                    {sub.badge && <span className="niva-sub-badge">{sub.badge}</span>}
 
-                    <div>
-                      <span className="badge badge-forest">{sub.badge}</span>
-                      <h3 style={{ fontFamily: 'var(--font-serif)', fontSize: '1.6rem', color: 'var(--color-forest)', marginTop: '10px' }}>
-                        {sub.name}
-                      </h3>
+                    <h3 className="niva-sub-name">{sub.name}</h3>
+                    <p className="niva-sub-desc">{sub.subtitle}</p>
 
-                      <div style={{ margin: '18px 0', display: 'flex', alignItems: 'baseline', gap: '4px' }}>
-                        <span style={{ fontSize: '2.2rem', fontWeight: '800', color: 'var(--color-forest)' }}>
-                          ₹{sub.pricePerMonth}
-                        </span>
-                        <span style={{ fontSize: '0.85rem', color: 'var(--color-charcoal-light)' }}>
-                          / month
-                        </span>
-                      </div>
-
-                      <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', marginBottom: '28px' }}>
-                        {sub.features.map((feat, idx) => (
-                          <div key={idx} style={{ display: 'flex', alignItems: 'flex-start', gap: '8px', fontSize: '0.84rem', color: 'var(--color-charcoal)' }}>
-                            <Check size={16} color="var(--color-forest)" style={{ flexShrink: 0, marginTop: '2px' }} />
-                            <span>{feat}</span>
-                          </div>
-                        ))}
-                      </div>
+                    <div className="niva-sub-price">
+                      <span className="niva-sub-amount">₹{sub.pricePerMonth}</span>
+                      <span className="niva-sub-period">/ month</span>
                     </div>
 
-                    <button
-                      onClick={() => handleSubscribe(sub)}
-                      className={`btn ${isActive ? 'btn-sage' : sub.popular ? 'btn-primary' : 'btn-secondary'}`}
-                      style={{ width: '100%', justifyContent: 'center' }}
-                    >
-                      {isActive ? 'Current Active Plan ✓' : 'Subscribe to Plan'}
-                    </button>
+                    <ul className="niva-sub-benefits">
+                      {sub.features.map((feat, idx) => (
+                        <li key={idx}>
+                          <Check size={15} strokeWidth={2.5} className="niva-sub-check" />
+                          <span>{feat}</span>
+                        </li>
+                      ))}
+                    </ul>
+
+                    <div style={{ marginTop: 'auto', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                      <button
+                        onClick={() => handleSubscribe(sub)}
+                        disabled={isActive}
+                        className="btn niva-sub-cta"
+                      >
+                        {isActive ? 'Current plan' : 'Choose plan'}
+                      </button>
+                      <p className="niva-sub-note">{isActive ? 'This is your current care plan' : sub.note}</p>
+                    </div>
                   </div>
                 );
               })}
             </div>
+
+            <p className="niva-sub-footnote">
+              All plans are monthly and can be changed or cancelled anytime from your profile.
+            </p>
           </div>
         )}
 
@@ -747,7 +737,7 @@ function AddYourPlantModal({ onClose, onSave }) {
           <div style={{ display: 'flex', gap: 12, alignItems: 'center' }}>
             {image ? (
               <img
-                src={image}
+                src={assetUrl(image)}
                 alt="Plant preview"
                 style={{ width: 52, height: 52, borderRadius: 'var(--radius-sm, 8px)', objectFit: 'cover' }}
               />

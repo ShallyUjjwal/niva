@@ -9,8 +9,6 @@
 // =====================================================================
 
 import * as api from './api';
-import * as mock from '../data/vendors';
-import { PLANTS_DATA } from '../data/mockData';
 
 // Default search origin (Noida) used when no real location is passed —
 // keeps "nearby" queries meaningful even before real geolocation exists.
@@ -66,10 +64,17 @@ export function mapVendorRow(row) {
     reviewsCount: row.reviews_count ?? row.reviewsCount ?? 0,
     deliveryAvailable: row.delivery_available ?? row.deliveryAvailable,
     pickupAvailable: row.pickup_available ?? row.pickupAvailable,
+    // Services marketplace (§11/§2): what the vendor offers + cached service badges
+    offeringType: row.offering_type ?? row.offeringType ?? 'products',
+    serviceTags: row.service_tags ?? row.serviceTags ?? [],
     coverImage: row.cover_image_url ?? row.coverImage,
     logoImage: row.logo_image_url ?? row.logoImage,
     tags: row.tags ?? [],
     plantsListed: row.plants_listed ?? row.plantsListed,
+    // Present on location-aware discovery/storefront responses. Null means
+    // the request had no selected location (unfiltered browsing).
+    serviceability: row.serviceability ?? null,
+    serviceAreas: row.serviceAreas ?? row.service_areas ?? row.areas ?? [],
   };
 }
 
@@ -112,7 +117,7 @@ export function mapPlantRow(row) {
 // PUBLIC — vendors
 // =======================================================================
 
-export async function getAllVendors({ lat, lng, radiusKm = 50, search = null } = {}) {
+export async function getAllVendors({ lat, lng, radiusKm = 50, search = null, societyId = null } = {}) {
   try {
     const origin = (lat != null && lng != null) ? { lat, lng } : DEFAULT_ORIGIN;
     const qs = new URLSearchParams({
@@ -121,39 +126,58 @@ export async function getAllVendors({ lat, lng, radiusKm = 50, search = null } =
       radiusKm: String(radiusKm),
     });
     if (search) qs.set('search', search);
-    const rows = await fetch(`/api/vendors?${qs}`).then(r => {
+    if (societyId) qs.set('societyId', societyId);
+    const rows = await fetch(`${api.API_BASE}/api/vendors?${qs}`).then(r => {
       if (!r.ok) throw new Error('Failed to load vendors');
       return r.json();
     });
     return rows.map(mapVendorRow);
-  } catch (err) {
-    // Backend unreachable — fall back to mock so the demo still runs.
-    console.warn('[NIVA] vendor API unreachable, using mock data:', err.message);
-    return mock.getAllVendors();
+  } catch {
+    // Never substitute demo vendors: a misconfigured API origin used to render
+    // a convincing list of stores that do not exist. The view shows its own
+    // error state instead.
+    throw new Error('Could not load nurseries. Check your connection and try again.');
   }
 }
 
-export async function getVendorById(vendorSlug) {
+export async function getVendorById(vendorSlug, { societyId = null } = {}) {
   try {
-    const res = await fetch(`/api/vendors/${vendorSlug}`);
+    const qs = new URLSearchParams();
+    if (societyId) qs.set('societyId', societyId);
+    const suffix = qs.toString() ? `?${qs}` : '';
+    const res = await fetch(`${api.API_BASE}/api/vendors/${encodeURIComponent(vendorSlug)}${suffix}`);
     if (res.status === 404) return null;
+    if (res.status === 409) {
+      // Real store, outside the selected location. The view renders a
+      // location message (not a fake empty storefront).
+      const data = await res.json().catch(() => ({}));
+      const err = new Error(data?.error || 'This store doesn’t currently serve your selected location.');
+      err.status = 409;
+      err.code = data?.code || 'OUT_OF_AREA';
+      err.serviceability = data?.serviceability || null;
+      throw err;
+    }
     if (!res.ok) throw new Error('Failed to load vendor');
     return mapVendorRow(await res.json());
   } catch (err) {
-    console.warn('[NIVA] vendor API unreachable, using mock data:', err.message);
-    return mock.getVendorById(vendorSlug);
+    if (err?.code === 'OUT_OF_AREA') throw err;
+    // No mock storefront on error — see getAllVendors above.
+    throw new Error('Could not load this store. Check your connection and try again.');
   }
 }
 
-export async function getVendorOwnListings(vendorSlug) {
+export async function getVendorOwnListings(vendorSlug, { societyId = null } = {}) {
   try {
-    const res = await fetch(`/api/vendors/${vendorSlug}/plants`);
+    const qs = new URLSearchParams();
+    if (societyId) qs.set('societyId', societyId);
+    const suffix = qs.toString() ? `?${qs}` : '';
+    const res = await fetch(`${api.API_BASE}/api/vendors/${encodeURIComponent(vendorSlug)}/plants${suffix}`);
     if (!res.ok) throw new Error('Failed to load listings');
     const rows = await res.json();
     return rows.map(mapPlantRow);
-  } catch (err) {
-    console.warn('[NIVA] vendor API unreachable, using mock data:', err.message);
-    return mock.getVendorOwnListings(vendorSlug, PLANTS_DATA);
+  } catch {
+    // No mock listings on error — an empty/failed list is honest, fake plants are not.
+    throw new Error('Could not load this store\u2019s plants.');
   }
 }
 
@@ -161,8 +185,9 @@ export async function getVendorOwnListings(vendorSlug) {
 // INSTALLERS — installation staff associated with a vendor's store
 // =======================================================================
 
-export async function getVendorInstallers(vendorSlug) {
-  const res = await fetch(`/api/vendors/${encodeURIComponent(vendorSlug)}/installers`);
+export async function getVendorInstallers(vendorSlug, { societyId = null } = {}) {
+  const qs = societyId ? `?societyId=${encodeURIComponent(societyId)}` : '';
+  const res = await fetch(`${api.API_BASE}/api/vendors/${encodeURIComponent(vendorSlug)}/installers${qs}`);
   if (!res.ok) throw new Error('Failed to load installers.');
   return res.json();
 }
@@ -252,6 +277,10 @@ export async function registerVendor(formData) {
         longitude: formData.longitude ?? null,
         deliveryAvailable: !!formData.deliveryAvailable,
         pickupAvailable: formData.pickupAvailable !== false,
+        offeringType: formData.services?.length
+          ? (formData.sellsProducts === false ? 'services' : 'both')
+          : 'products',
+        services: formData.services || [],
       }),
     });
     // Becoming a vendor promotes the user's role — the server re-issues
@@ -259,7 +288,13 @@ export async function registerVendor(formData) {
     if (res.token) api.setToken(res.token);
     return { success: true, vendor: mapVendorRow(res) };
   } catch (err) {
-    return { success: false, error: err.message };
+    return {
+      success: false,
+      error: err.message,
+      // Field-scoped duplicates (email/phone) are rendered beside the input.
+      field: err.field || err.details?.field || null,
+      status: err.status,
+    };
   }
 }
 
@@ -267,8 +302,11 @@ export async function registerVendor(formData) {
 // Vendor profile updates
 // =======================================================================
 
+// Throws on failure (including validation/403). It used to return a mock
+// "updated" profile, so the dashboard showed a success toast for a save that
+// never reached the database — the caller's catch shows the real error now.
 export async function updateVendorProfile(vendorSlug, updates) {
-  try {
+  {
     const body = {
       businessName: updates.businessName,
       tagline: updates.tagline,
@@ -288,9 +326,6 @@ export async function updateVendorProfile(vendorSlug, updates) {
     Object.keys(body).forEach(k => body[k] === undefined && delete body[k]);
     await fetchWithAuth('/api/vendors/me', { method: 'PATCH', body: JSON.stringify(body) });
     return getVendorSession();
-  } catch (err) {
-    console.warn('[NIVA] profile update failed:', err.message);
-    return mock.updateVendorProfile(vendorSlug, updates);
   }
 }
 
@@ -381,11 +416,12 @@ async function fetchWithAuth(path, options = {}) {
   if (options.body) headers['Content-Type'] = 'application/json';
   if (token) headers.Authorization = `Bearer ${token}`;
 
-  const res = await fetch(path, { ...options, headers });
+  const res = await fetch(`${api.API_BASE}${path}`, { ...options, headers });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
     const err = new Error(data?.error || `Request failed (${res.status})`);
     err.status = res.status;
+    err.field = data?.field;
     throw err;
   }
   return data;

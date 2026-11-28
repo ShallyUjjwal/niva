@@ -1,7 +1,10 @@
 import { Router } from 'express';
 import { pool } from '../db.js';
 import { ah, requireAuth, requireRole } from '../middleware/auth.js';
-import { uploadImage } from '../middleware/upload.js';
+import { uploadImage, newImageKey, verifyImageContent } from '../middleware/upload.js';
+import { getStorage } from '../storage/index.js';
+import { storageRef } from '../storage/keys.js';
+import { uploadLimiter } from '../middleware/rateLimit.js';
 
 const router = Router();
 
@@ -11,14 +14,11 @@ function slugify(text) {
   return text.toLowerCase().trim().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '');
 }
 
-const AVAILABILITY_TO_DB = { 'In Stock': 'in_stock', 'Low Stock': 'low_stock', 'Out of Stock': 'out_of_stock' };
-const AVAILABILITY_FROM_DB = { in_stock: 'In Stock', low_stock: 'Low Stock', out_of_stock: 'Out of Stock' };
-
-function availabilityForQty(qty) {
-  if (qty <= 0) return 'out_of_stock';
-  if (qty <= 5) return 'low_stock';
-  return 'in_stock';
-}
+// One mapping + band rule for the whole backend (catalog/availability.js).
+import {
+  AVAILABILITY_FROM_DB, availabilityForQty, toDbAvailability,
+} from '../catalog/availability.js';
+import { findOpenOrders, loadArchiveImpact } from '../catalog/plantLifecycle.js';
 
 async function loadOwnedVendor(userId) {
   const { rows } = await pool.query('select * from vendors where user_id = $1', [userId]);
@@ -62,6 +62,9 @@ function plantJson(r) {
     indoorOutdoor: r.indoor_outdoor,
     categoryId: r.category_id,
     attributes: r.attributes || {},
+    // Management view: an archived listing stays visible to its owner (with an
+    // explicit indicator) instead of silently disappearing.
+    archivedAt: r.archived_at || null,
     images: r.images || [],
     image: (r.images || []).find(i => i.isPrimary)?.url || (r.images || [])[0]?.url || null,
   };
@@ -91,7 +94,7 @@ router.get('/', ...vendorOnly, ah(async (req, res) => {
 // -------------------------------------------------------------------------
 // POST /api/my-plants — create a listing (multipart with "image", or JSON)
 // -------------------------------------------------------------------------
-router.post('/', ...vendorOnly, uploadImage, ah(async (req, res) => {
+router.post('/', ...vendorOnly, uploadLimiter, uploadImage, verifyImageContent, ah(async (req, res) => {
   const b = req.body || {};
   if (!b.name || !String(b.name).trim()) {
     return res.status(400).json({ error: 'Name is required.' });
@@ -114,10 +117,19 @@ router.post('/', ...vendorOnly, uploadImage, ah(async (req, res) => {
 
   // Availability derives from quantity unless explicitly provided.
   const availability = b.availability
-    ? (AVAILABILITY_TO_DB[b.availability] || 'in_stock')
+    ? toDbAvailability(b.availability, quantity)
     : availabilityForQty(quantity);
 
   const slug = `${slugify(b.name)}-${Date.now().toString(36).slice(-5)}`;
+
+  // Store the image first; if the transaction rolls back the object is removed.
+  let uploadedKey = null;
+  let imageUrl = b.image || null;
+  if (req.file) {
+    uploadedKey = newImageKey(req.file.mimetype);
+    await getStorage().put(uploadedKey, req.file.buffer, { contentType: req.file.mimetype });
+    imageUrl = storageRef(uploadedKey);
+  }
 
   const client = await pool.connect();
   try {
@@ -137,7 +149,6 @@ router.post('/', ...vendorOnly, uploadImage, ah(async (req, res) => {
     );
     const plantId = rows[0].id;
 
-    const imageUrl = req.file ? `/uploads/${req.file.filename}` : (b.image || null);
     if (imageUrl) {
       await client.query(
         'insert into plant_images (plant_id, url, sort_order, is_primary) values ($1,$2,0,true)',
@@ -150,6 +161,7 @@ router.post('/', ...vendorOnly, uploadImage, ah(async (req, res) => {
     res.status(201).json(plantJson(full));
   } catch (err) {
     await client.query('ROLLBACK');
+    if (uploadedKey) await getStorage().delete(uploadedKey).catch(() => {});
     throw err;
   } finally {
     client.release();
@@ -159,7 +171,7 @@ router.post('/', ...vendorOnly, uploadImage, ah(async (req, res) => {
 // -------------------------------------------------------------------------
 // PATCH /api/my-plants/:id — update own listing (multipart with "image", or JSON)
 // -------------------------------------------------------------------------
-router.patch('/:id', ...vendorOnly, uploadImage, ah(async (req, res) => {
+router.patch('/:id', ...vendorOnly, uploadLimiter, uploadImage, verifyImageContent, ah(async (req, res) => {
   const b = req.body || {};
   const plant = await loadOwnedPlant(req.params.id, req.user.sub);
   if (!plant) return res.status(404).json({ error: 'Plant not found (or not yours).' });
@@ -189,7 +201,7 @@ router.patch('/:id', ...vendorOnly, uploadImage, ah(async (req, res) => {
     bind('quantity', qty);
     if (b.availability === undefined) bind('availability', availabilityForQty(qty));
   }
-  if (b.availability !== undefined) bind('availability', AVAILABILITY_TO_DB[b.availability] || 'in_stock');
+  if (b.availability !== undefined)    bind('availability', toDbAvailability(b.availability, b.quantity ?? 0));
   if (b.light !== undefined) bind('light_requirement', b.light);
   if (b.water !== undefined) bind('watering_requirement', b.water);
   if (b.difficulty !== undefined) bind('difficulty', b.difficulty);
@@ -205,6 +217,12 @@ router.patch('/:id', ...vendorOnly, uploadImage, ah(async (req, res) => {
   }
   if (b.attributes !== undefined) bind('attributes', JSON.stringify(b.attributes));
 
+  let uploadedKey = null;
+  if (req.file) {
+    uploadedKey = newImageKey(req.file.mimetype);
+    await getStorage().put(uploadedKey, req.file.buffer, { contentType: req.file.mimetype });
+  }
+
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
@@ -219,7 +237,7 @@ router.patch('/:id', ...vendorOnly, uploadImage, ah(async (req, res) => {
       await client.query('delete from plant_images where plant_id = $1 and is_primary', [plant.id]);
       await client.query(
         'insert into plant_images (plant_id, url, sort_order, is_primary) values ($1,$2,0,true)',
-        [plant.id, `/uploads/${req.file.filename}`]
+        [plant.id, storageRef(uploadedKey)]
       );
     } else if (b.image !== undefined) {
       await client.query('delete from plant_images where plant_id = $1 and is_primary', [plant.id]);
@@ -236,6 +254,8 @@ router.patch('/:id', ...vendorOnly, uploadImage, ah(async (req, res) => {
     res.json(plantJson(full));
   } catch (err) {
     await client.query('ROLLBACK');
+    // The replacement image is unreferenced when the update rolls back.
+    if (uploadedKey) await getStorage().delete(uploadedKey).catch(() => {});
     throw err;
   } finally {
     client.release();
@@ -243,13 +263,65 @@ router.patch('/:id', ...vendorOnly, uploadImage, ah(async (req, res) => {
 }));
 
 // -------------------------------------------------------------------------
-// DELETE /api/my-plants/:id — remove own listing
+// DELETE /api/my-plants/:id — archive own listing (never a hard delete)
+//
+// The row, its images, reviews, cart/wishlist references and order links are
+// preserved so history keeps its product name, price and image. The same open
+// order guard as the admin path applies, but a vendor has NO force override:
+// only an admin can take down a listing that still has orders to fulfil.
 // -------------------------------------------------------------------------
 router.delete('/:id', ...vendorOnly, ah(async (req, res) => {
-  const plant = await loadOwnedPlant(req.params.id, req.user.sub);
-  if (!plant) return res.status(404).json({ error: 'Plant not found (or not yours).' });
-  await pool.query('delete from plants where id = $1', [plant.id]);
-  res.json({ ok: true });
+  const client = await pool.connect();
+  let open = true;
+  try {
+    await client.query('BEGIN');
+    const { rows } = await client.query(
+      `select p.* from plants p join vendors v on v.id = p.vendor_id
+        where p.id = $1 and v.user_id = $2
+        for update of p`,
+      [req.params.id, req.user.sub]
+    );
+    const plant = rows[0];
+    if (!plant) {
+      await client.query('ROLLBACK'); open = false;
+      return res.status(404).json({ error: 'Plant not found (or not yours).' });
+    }
+    if (plant.archived_at) {
+      await client.query('ROLLBACK'); open = false;
+      return res.json({
+        ok: true, action: 'archived', alreadyArchived: true,
+        plantId: plant.id, archivedAt: plant.archived_at,
+      });
+    }
+
+    const openOrders = await findOpenOrders(client, plant.id);
+    if (openOrders.length) {
+      await client.query('ROLLBACK'); open = false;
+      return res.status(409).json({
+        code: 'PLANT_HAS_OPEN_ORDERS',
+        error: `${openOrders.length} open ${openOrders.length === 1 ? 'order' : 'orders'} still need this listing fulfilled. Contact NIVA support if it must come down now.`,
+        openOrders,
+        canForce: false,
+      });
+    }
+
+    const { rows: updated } = await client.query(
+      `update plants set archived_at = now(), archived_by = $2
+        where id = $1 returning archived_at`,
+      [plant.id, req.user.sub]
+    );
+    const impact = await loadArchiveImpact(client, plant.id);
+    await client.query('COMMIT'); open = false;
+    res.json({
+      ok: true, action: 'archived', plantId: plant.id,
+      archivedAt: updated[0].archived_at, affected: impact,
+    });
+  } catch (err) {
+    if (open) await client.query('ROLLBACK');
+    throw err;
+  } finally {
+    client.release();
+  }
 }));
 
 export default router;

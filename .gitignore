@@ -13,16 +13,41 @@ dist
 dist-ssr
 *.local
 
-# Environment variables & secrets (real values live in backend/.env only)
+# Environment variables & secrets (real values live in backend/.env or root .env only)
 .env
-.env.local
-.env.*.local
+.env.*
+!.env.example
+!**/.env.example
+!**/.env.*.example
 server/.env
 server/.env.local
 server/.env.*.local
 backend/.env
 backend/.env.local
 backend/.env.*.local
+
+# Python virtualenvs and caches
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Local secrets/key material
+secrets/
+credentials/
+*.pem
+*.key
+*.p12
+
+# Local Docker overrides
+.env.docker
+docker-compose.override.yml
+
+# Coverage output
+coverage/
 
 # Runtime user uploads (vendor/customer content)
 server/uploads/
@@ -36,6 +61,8 @@ backend/data/
 backend/pgdata/
 *.sqlite
 *.db
+database/data/
+database/backups/
 
 # Embedded PostgreSQL runtime data
 server/.pgdata/
@@ -47,6 +74,8 @@ backend/.pgdata/
 !.vscode/extensions.json
 .idea
 .DS_Store
+Thumbs.db
+Desktop.ini
 *.suo
 *.ntvs*
 *.njsproj
@@ -56,3 +85,28 @@ backend/.pgdata/
 # Tooling session data & legacy archive
 .freebuff/
 *.zip
+# Old copy of the app kept for reference — contains its own .env and
+# node_modules. Never commit it (one `git add -A` would leak raw/.env).
+raw/
+
+# Imported conversation artifacts may contain sensitive material
+.cloud-attachments/
+
+# Storage migration reports (contain object keys and hashes, not secrets)
+backend/.storage-migration/
+
+# Verified local database dumps (never commit production data)
+.backups/
+*.dump
+*.dump.json
+*.sql.gz
+
+# Browser-test artifacts and throwaway credentials
+.e2e-tmp/
+e2e/.tmp/
+e2e/report/
+test-results/
+
+# Ad-hoc audit/QA scripts and screenshots (local evidence, not release source)
+qa/*.mjs
+qa/*.png

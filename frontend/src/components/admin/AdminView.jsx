@@ -4,7 +4,7 @@ import * as api from '../../lib/api';
 import {
   ShieldCheck, Users, Store, Package, ShoppingCart, Star,
   Check, X as XIcon, Trash2, RefreshCw, Plus, Pencil, ChevronRight,
-  IndianRupee, AlertTriangle, Eye,
+  IndianRupee, AlertTriangle, Eye, Archive, RotateCcw, Wallet,
 } from 'lucide-react';
 import { navigateToHash } from '../../lib/router';
 
@@ -55,6 +55,7 @@ const STATUS_CHIP = {
   refunded: chip('#ede7f6', '#5e35b1'),
   out_of_stock: chip('#fdecea', '#b3261e'),
   hidden: chip('#fdecea', '#b3261e'),
+  archived: chip('#eef2ee', '#33443a'),
 };
 const Chip = ({ value }) => (
   <span style={STATUS_CHIP[value] || chip('#eef2ee', '#33443a')}>
@@ -180,6 +181,7 @@ export default function AdminView({ section }) {
     case 'vendors': return <VendorsSection />;
     case 'users': return <CustomersSection />;
     case 'payments': return <PaymentsSection />;
+    case 'settlements': return <SettlementsSection />;
     case 'categories': return <CategoriesSection />;
     case 'community': return <CommunitySection />;
     case 'settings': return <SettingsSection />;
@@ -403,7 +405,7 @@ function OrderDetailModal({ orderId, onClose, onUpdated }) {
             <div style={{ display: 'grid', gap: 6 }}>
               {order.items.map((i, idx) => (
                 <div key={idx} style={{ display: 'flex', gap: 10, alignItems: 'center', borderBottom: '1px solid #eef2ee', paddingBottom: 6 }}>
-                  {i.image && <img src={i.image} alt="" style={{ width: 36, height: 36, borderRadius: 8, objectFit: 'cover' }} />}
+                  {i.image && <img src={api.assetUrl(i.image)} alt="" style={{ width: 36, height: 36, borderRadius: 8, objectFit: 'cover' }} />}
                   <span style={{ flex: 1, fontSize: 13.5 }}>{i.plantName} × {i.quantity}</span>
                   <span style={{ fontSize: 13.5, fontWeight: 700 }}>{money(i.subtotal)}</span>
                 </div>
@@ -454,74 +456,196 @@ function OrderDetailModal({ orderId, onClose, onUpdated }) {
 
 function PlantsSection() {
   const { showToast } = useGarden();
-  const { data: plants, setData, error, busy, reload } = useSectionData(() => api.adminGetPlants(), []);
+  // Listings are archived, never deleted. These three filters are the whole
+  // management surface: what is on sale, what was taken down, and both.
+  const [statusFilter, setStatusFilter] = useState('active');
+  const { data: plants, setData, error, busy, reload } = useSectionData(
+    () => api.adminGetPlants({ status: statusFilter }), [statusFilter]
+  );
   const [search, setSearch] = useState('');
   const [editing, setEditing] = useState(null);   // plant object or 'new'
-  const [deleting, setDeleting] = useState(null);
+  const [archiving, setArchiving] = useState(null);
+  const [reason, setReason] = useState('');
+  const [blocked, setBlocked] = useState(null);   // { openOrders: [] } once the server refuses
+  const [working, setWorking] = useState(false);
 
   const q = search.trim().toLowerCase();
   const visible = (plants || []).filter(p =>
     !q || [p.name, p.vendorName, p.category].some(v => String(v || '').toLowerCase().includes(q))
   );
 
-  const confirmDelete = async () => {
+  const openArchive = (plant) => { setArchiving(plant); setReason(''); setBlocked(null); };
+  const closeArchive = () => { if (working) return; setArchiving(null); setReason(''); setBlocked(null); };
+
+  const confirmArchive = async (force = false) => {
+    if (force && !reason.trim()) {
+      showToast('A reason is required', 'Explain why this listing must come down despite open orders.', 'error');
+      return;
+    }
+    setWorking(true);
     try {
-      await api.adminDeletePlant(deleting.id);
-      setData(ps => ps.filter(p => p.id !== deleting.id));
-      showToast('Plant deleted', `"${deleting.name}" was removed from the marketplace.`);
+      const payload = { ...(reason.trim() ? { reason: reason.trim() } : {}), ...(force ? { force: true } : {}) };
+      const out = await api.adminArchivePlant(archiving.id, payload);
+      setData(ps => (ps || []).map(p => p.id === archiving.id
+        ? { ...p, archivedAt: out.archivedAt || new Date().toISOString(), archiveReason: reason.trim() || p.archiveReason || null }
+        : p));
+      showToast(
+        out.alreadyArchived ? 'Already archived' : 'Plant archived',
+        out.alreadyArchived
+          ? `"${archiving.name}" was already archived.`
+          : `"${archiving.name}" is hidden from customers. Orders, reviews and images are kept — restore it any time.`,
+      );
+      setArchiving(null); setReason(''); setBlocked(null);
+      if (statusFilter === 'active') reload();
     } catch (err) {
-      showToast('Delete failed', err.message, 'error');
+      if (err.code === 'PLANT_HAS_OPEN_ORDERS') {
+        setBlocked({ openOrders: err.details?.openOrders || [], canForce: err.details?.canForce !== false });
+      } else {
+        showToast('Archive failed', err.message, 'error');
+      }
     } finally {
-      setDeleting(null);
+      setWorking(false);
     }
   };
 
+  const restore = async (plant) => {
+    setWorking(true);
+    try {
+      const out = await api.adminRestorePlant(plant.id);
+      setData(ps => (ps || []).map(p => p.id === plant.id
+        ? { ...p, archivedAt: null, archiveReason: null }
+        : p));
+      showToast(
+        out.alreadyActive ? 'Already active' : 'Plant restored',
+        out.alreadyActive
+          ? `"${plant.name}" is already live.`
+          : `"${plant.name}" is live again with its original price and stock.`,
+      );
+      if (statusFilter === 'archived') reload();
+    } catch (err) {
+      showToast('Restore failed', err.message, 'error');
+    } finally {
+      setWorking(false);
+    }
+  };
+
+  const filterTab = (key, label) => (
+    <button
+      key={key}
+      onClick={() => setStatusFilter(key)}
+      style={btn(statusFilter === key ? '#2d6a4f' : '#eef4ef', statusFilter === key ? '#fff' : '#2d6a4f')}
+    >
+      {label}
+    </button>
+  );
+
   return (
     <>
-      <SectionHeader title="Plants" sub="All listings across every vendor.">
+      <SectionHeader title="Plants" sub="All listings across every vendor. Archived listings are kept, not deleted.">
         <button onClick={() => setEditing('new')} style={btn('#2d6a4f')}><Plus size={14} /> Add plant</button>
         <button onClick={reload} disabled={busy} style={btn('#eef4ef', '#2d6a4f')}><RefreshCw size={13} /> Refresh</button>
       </SectionHeader>
+
+      <div style={{ display: 'flex', gap: 6, marginBottom: 12, flexWrap: 'wrap' }}>
+        {filterTab('active', 'Active')}
+        {filterTab('archived', 'Archived')}
+        {filterTab('all', 'All')}
+      </div>
 
       <input style={{ ...inputStyle, width: '100%', marginBottom: 14, boxSizing: 'border-box' }} placeholder="Search by plant or vendor…" value={search} onChange={e => setSearch(e.target.value)} />
 
       {busy && !plants && <Loading label="Loading catalog…" />}
       {error && <LoadError message={error} onRetry={reload} />}
-      {!busy && !error && visible.length === 0 && <Empty>No plants match.</Empty>}
+      {!busy && !error && visible.length === 0 && (
+        <Empty>{statusFilter === 'archived' ? 'No archived listings.' : 'No plants match.'}</Empty>
+      )}
 
       <div style={{ display: 'grid', gap: 10 }}>
         {visible.map(p => (
           <div key={p.id} style={{ ...card, display: 'flex', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
             <div style={{ display: 'flex', gap: 12, alignItems: 'center', minWidth: 0 }}>
               {p.image
-                ? <img src={p.image} alt="" style={{ width: 44, height: 44, borderRadius: 8, objectFit: 'cover', flexShrink: 0 }} />
+                ? <img src={api.assetUrl(p.image)} alt="" style={{ width: 44, height: 44, borderRadius: 8, objectFit: 'cover', flexShrink: 0, opacity: p.archivedAt ? 0.55 : 1 }} />
                 : <div style={{ width: 44, height: 44, borderRadius: 8, background: '#eef2ee', flexShrink: 0 }} />}
               <div style={{ fontSize: 13.5, minWidth: 0 }}>
                 <strong>{p.name}</strong>
                 <div style={{ color: '#64766b', fontSize: 12.5 }}>
                   {p.vendorName} · {p.category || 'Uncategorized'} · {money(p.price)} · qty {p.quantity}
                 </div>
+                {p.archivedAt && (
+                  <div style={{ color: '#64766b', fontSize: 12, marginTop: 2 }}>
+                    Archived {fmtDate(p.archivedAt)} — hidden from the storefront.
+                  </div>
+                )}
               </div>
             </div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-              <Chip value={p.availability} />
+              <Chip value={p.archivedAt ? 'archived' : p.availability} />
               <button onClick={() => setEditing(p)} style={btn('#eef4ef', '#2d6a4f')}><Pencil size={13} /> Edit</button>
-              <button onClick={() => setDeleting(p)} style={btn('#b3261e')}><Trash2 size={13} /> Delete</button>
+              {p.archivedAt
+                ? <button onClick={() => restore(p)} disabled={working} style={btn('#eef4ef', '#2d6a4f')}><RotateCcw size={13} /> Restore</button>
+                : <button onClick={() => openArchive(p)} disabled={working} style={btn('#8a5a00')}><Archive size={13} /> Archive</button>}
             </div>
           </div>
         ))}
       </div>
 
-      {deleting && (
-        <div onClick={() => setDeleting(null)} style={{ position: 'fixed', inset: 0, zIndex: 1200, background: 'rgba(15,25,18,0.45)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }}>
-          <div onClick={e => e.stopPropagation()} style={{ ...card, maxWidth: 400, width: '100%' }}>
-            <h3 style={{ marginTop: 0 }}>Delete "{deleting.name}"?</h3>
+      {archiving && (
+        <div onClick={closeArchive} style={{ position: 'fixed', inset: 0, zIndex: 1200, background: 'rgba(15,25,18,0.45)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }}>
+          <div onClick={e => e.stopPropagation()} style={{ ...card, maxWidth: 460, width: '100%' }}>
+            <h3 style={{ marginTop: 0 }}>Archive "{archiving.name}"?</h3>
             <p style={{ fontSize: 13.5, color: '#64766b' }}>
-              This permanently removes the listing from {deleting.vendorName}'s store. Order history keeps its snapshots.
+              The listing stops appearing in the catalog and cannot be ordered. It is <strong>not deleted</strong>:
+              price, stock, images, reviews, carts and past orders are all kept, and you can restore it later.
             </p>
-            <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
-              <button onClick={() => setDeleting(null)} style={btn('#eef2ee', '#33443a')}>Cancel</button>
-              <button onClick={confirmDelete} style={btn('#b3261e')}><Trash2 size={13} /> Delete</button>
+
+            {blocked ? (
+              <>
+                <p style={{ fontSize: 13.5, color: '#b3261e', marginBottom: 6 }}>
+                  {blocked.openOrders.length} open {blocked.openOrders.length === 1 ? 'order still needs' : 'orders still need'} this listing fulfilled:
+                </p>
+                <ul style={{ margin: '0 0 12px 18px', padding: 0, fontSize: 12.5, color: '#33443a' }}>
+                  {blocked.openOrders.slice(0, 5).map(o => (
+                    <li key={o.id}>
+                      {String(o.status).replace(/_/g, ' ')} · order {String(o.id).slice(0, 8)}… · {fmtDate(o.createdAt)}
+                    </li>
+                  ))}
+                </ul>
+                <p style={{ fontSize: 12.5, color: '#64766b' }}>
+                  Archiving anyway does not cancel or change those orders — the nursery still fulfils them and
+                  history keeps its name, price and image. Only an explicit override can do this.
+                </p>
+                <label style={{ fontSize: 12.5, fontWeight: 700, display: 'block', marginBottom: 4 }}>Reason (required)</label>
+                <input
+                  style={{ ...inputStyle, width: '100%', boxSizing: 'border-box', marginBottom: 12 }}
+                  value={reason}
+                  maxLength={280}
+                  onChange={e => setReason(e.target.value)}
+                  placeholder="Why must this listing come down now?"
+                />
+              </>
+            ) : (
+              <>
+                <label style={{ fontSize: 12.5, fontWeight: 700, display: 'block', marginBottom: 4 }}>Reason (optional)</label>
+                <input
+                  style={{ ...inputStyle, width: '100%', boxSizing: 'border-box', marginBottom: 12 }}
+                  value={reason}
+                  maxLength={280}
+                  onChange={e => setReason(e.target.value)}
+                  placeholder="e.g. discontinued by the nursery"
+                />
+              </>
+            )}
+
+            <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', flexWrap: 'wrap' }}>
+              <button onClick={closeArchive} disabled={working} style={btn('#eef2ee', '#33443a')}>Cancel</button>
+              {blocked
+                ? <button onClick={() => confirmArchive(true)} disabled={working || !reason.trim()} style={btn('#b3261e')}>
+                    <Archive size={13} /> {working ? 'Archiving…' : 'Archive anyway'}
+                  </button>
+                : <button onClick={() => confirmArchive(false)} disabled={working} style={btn('#8a5a00')}>
+                    <Archive size={13} /> {working ? 'Archiving…' : 'Archive listing'}
+                  </button>}
             </div>
           </div>
         </div>
@@ -682,7 +806,7 @@ function PlantFormModal({ initial, onClose, onSaved }) {
           <FieldLabel>Image</FieldLabel>
           <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
             {form.image
-              ? <img src={form.image} alt="" style={{ width: 48, height: 48, borderRadius: 8, objectFit: 'cover' }} />
+              ? <img src={api.assetUrl(form.image)} alt="" style={{ width: 48, height: 48, borderRadius: 8, objectFit: 'cover' }} />
               : <div style={{ width: 48, height: 48, borderRadius: 8, background: '#eef2ee' }} />}
             <label style={{ ...btn('#eef4ef', '#2d6a4f'), cursor: uploading ? 'wait' : 'pointer' }}>
               {uploading ? 'Uploading…' : 'Upload image'}
@@ -844,7 +968,7 @@ function VendorDetailModal({ vendor, onClose, onStatus }) {
           {(plants || []).map(p => (
             <div key={p.id} style={{ display: 'flex', gap: 10, alignItems: 'center', borderBottom: '1px solid #eef2ee', paddingBottom: 6 }}>
               {p.image
-                ? <img src={p.image} alt="" style={{ width: 34, height: 34, borderRadius: 8, objectFit: 'cover' }} />
+                ? <img src={api.assetUrl(p.image)} alt="" style={{ width: 34, height: 34, borderRadius: 8, objectFit: 'cover' }} />
                 : <div style={{ width: 34, height: 34, borderRadius: 8, background: '#eef2ee' }} />}
               <span style={{ flex: 1, fontSize: 13, minWidth: 0 }}>{p.name}</span>
               <span style={{ fontSize: 12.5, color: '#64766b' }}>{money(p.price)} · qty {p.quantity}</span>
@@ -967,58 +1091,190 @@ function CustomerDetailModal({ customer, onClose }) {
 }
 
 // ---------------------------------------------------------------------
-// Payments — read-only overview from real order data
+// Payments — provider attempts, status and refunds (real APIs)
 // ---------------------------------------------------------------------
 
 function PaymentsSection() {
-  const { data: orders, error, busy, reload } = useSectionData(() => api.adminGetOrders(), []);
-  const [methodFilter, setMethodFilter] = useState('');
+  const { showToast } = useGarden();
+  const { data: payments, error, busy, reload } = useSectionData(() => api.adminGetPayments(), []);
+  const [refundBusy, setRefundBusy] = useState(null);
 
-  if (busy && !orders) return <><SectionHeader title="Payments" sub="Settlement overview from real order records." /><Loading label="Loading payments…" /></>;
-  if (error) return <><SectionHeader title="Payments" sub="Settlement overview from real order records." /><LoadError message={error} onRetry={reload} /></>;
+  if (busy && !payments) return <><SectionHeader title="Payments" sub="Provider attempts, verified status and refunds." /><Loading label="Loading payments…" /></>;
+  if (error) return <><SectionHeader title="Payments" sub="Provider attempts, verified status and refunds." /><LoadError message={error} onRetry={reload} /></>;
 
-  const paid = (orders || []).filter(o => o.paymentStatus === 'paid');
-  const collected = paid.reduce((a, o) => a + o.totalAmount, 0);
-  const pending = (orders || []).filter(o => o.paymentStatus === 'pending');
-  const methods = Array.from(new Set((orders || []).map(o => o.paymentMethod).filter(Boolean)));
-  const visible = methodFilter ? paid.filter(o => o.paymentMethod === methodFilter) : paid;
+  const paid = (payments || []).filter(p => ['paid', 'partially_refunded', 'refunded'].includes(p.status));
+  const collected = paid.reduce((a, p) => a + p.amount - p.refunded, 0);
+  const refunded = (payments || []).reduce((a, p) => a + Number(p.refunded || 0), 0);
+  const failed = (payments || []).filter(p => p.status === 'failed');
+
+  const refund = async (p) => {
+    const remaining = Math.max(0, p.amount - p.refunded);
+    const amount = window.prompt(`Refund amount in ₹ (maximum ${remaining.toFixed(2)})`, remaining.toFixed(2));
+    if (amount === null) return;
+    const reason = window.prompt('Reason for this refund (stored in the audit trail)', 'Customer refund');
+    if (reason === null) return;
+    setRefundBusy(p.id);
+    try {
+      const result = await api.adminRefundPayment(p.id, Number(amount), reason);
+      showToast('Refund submitted', `${money(Number(result.refund.amount))} is ${result.refund.status}.`);
+      reload();
+    } catch (err) {
+      showToast('Refund failed', err.message, 'error');
+    } finally {
+      setRefundBusy(null);
+    }
+  };
 
   return (
     <>
-      <SectionHeader title="Payments" sub="Settlement overview from real order records. NIVA stays in test mode — no live processing here.">
+      <SectionHeader title="Payments" sub="Provider attempts and verified refunds. An order is paid only after server-side verification.">
         <button onClick={reload} style={btn('#eef4ef', '#2d6a4f')}><RefreshCw size={13} /> Refresh</button>
       </SectionHeader>
 
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(180px, 100%), 1fr))', gap: 12, marginBottom: 14 }}>
-        <Stat icon={<IndianRupee size={18} color="#2d6a4f" />} label="Collected (paid)" value={money(collected)} />
-        <Stat icon={<Check size={18} color="#2d6a4f" />} label="Paid orders" value={paid.length} />
-        <Stat icon={<Package size={18} color="#92610a" />} label="Awaiting payment" value={pending.length} />
-        <Stat icon={<Store size={18} color="#2d6a4f" />} label="Methods seen" value={methods.length ? methods.join(', ') : '—'} />
+        <Stat icon={<IndianRupee size={18} color="#2d6a4f" />} label="Net collected" value={money(collected)} />
+        <Stat icon={<Check size={18} color="#2d6a4f" />} label="Paid + refunded" value={paid.length} />
+        <Stat icon={<Package size={18} color="#92610a" />} label="Refunded" value={money(refunded)} />
+        <Stat icon={<AlertTriangle size={18} color="#b3261e" />} label="Failed attempts" value={failed.length} />
       </div>
 
-      {methods.length > 1 && (
-        <div style={{ marginBottom: 12 }}>
-          <select style={inputStyle} value={methodFilter} onChange={e => setMethodFilter(e.target.value)}>
-            <option value="">All methods</option>
-            {methods.map(m => <option key={m} value={m}>{m}</option>)}
-          </select>
+      {!payments?.length && <Empty>No online payment attempts yet. COD orders are settled through their order lifecycle.</Empty>}
+      <div style={{ display: 'grid', gap: 10 }}>
+        {(payments || []).map(p => (
+          <div key={p.id} style={{ ...card, display: 'flex', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
+            <div style={{ fontSize: 13.5, minWidth: 0 }}>
+              <strong>#{String(p.orderId).slice(0, 8).toUpperCase()}</strong>
+              <span style={{ color: '#64766b' }}> · {p.customerEmail} · {p.provider}</span>
+              <div style={{ color: '#64766b', fontSize: 12.5 }}>
+                {money(p.amount)} · refunded {money(p.refunded)} · {fmtDate(p.createdAt)}
+              </div>
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <Chip value={p.status} />
+              {['paid', 'partially_refunded'].includes(p.status) && p.amount > p.refunded && (
+                <button onClick={() => refund(p)} disabled={refundBusy === p.id} style={btn('#fff', '#b3261e', refundBusy === p.id)}>
+                  {refundBusy === p.id ? 'Refunding…' : 'Refund'}
+                </button>
+              )}
+            </div>
+          </div>
+        ))}
+      </div>
+    </>
+  );
+}
+
+// ---------------------------------------------------------------------
+// Settlements — vendor balances and manual payout records
+// ---------------------------------------------------------------------
+
+function SettlementsSection() {
+  const { showToast } = useGarden();
+  const { data, error, busy, reload } = useSectionData(() => api.adminGetSettlements(), []);
+  const [actionBusy, setActionBusy] = useState(null);
+
+  if (busy && !data) return <><SectionHeader title="Settlements" sub="Vendor payables, commission and payout records." /><Loading label="Loading settlements…" /></>;
+  if (error) return <><SectionHeader title="Settlements" sub="Vendor payables, commission and payout records." /><LoadError message={error} onRetry={reload} /></>;
+
+  const totalAvailable = (data.vendors || []).reduce((a, v) => a + Number(v.available || 0), 0);
+  const totalPending = (data.vendors || []).reduce((a, v) => a + Number(v.pending || 0), 0);
+
+  const createPayout = async (vendor) => {
+    if (!window.confirm(`Create a payout record for ${vendor.businessName} of ${money(vendor.available)}?\n\nNo bank transfer is made by NIVA. Mark it paid after transferring the money.`)) return;
+    setActionBusy(vendor.id);
+    try {
+      const payout = await api.adminCreatePayout(vendor.id);
+      showToast('Payout reserved', `${payout.reference} · ${money(payout.amount)}`);
+      reload();
+    } catch (err) {
+      showToast('Could not create payout', err.message, 'error');
+    } finally { setActionBusy(null); }
+  };
+
+  const markPaid = async (payout) => {
+    if (!window.confirm(`Mark ${payout.reference} as paid? Confirm the ${money(payout.amount)} transfer was completed outside NIVA.`)) return;
+    setActionBusy(payout.id);
+    try {
+      await api.adminSetPayoutStatus(payout.id, 'paid');
+      showToast('Payout marked paid', 'The ledger now shows this vendor balance as paid.');
+      reload();
+    } catch (err) {
+      showToast('Could not update payout', err.message, 'error');
+    } finally { setActionBusy(null); }
+  };
+
+  const editRate = async (vendor) => {
+    const raw = window.prompt(`Commission rate for ${vendor.businessName} (% of merchandise after discount)`, String(vendor.commissionRate));
+    if (raw === null) return;
+    try {
+      await api.adminSetVendorCommission(vendor.slug, Number(raw));
+      showToast('Commission updated', `${vendor.businessName} · ${Number(raw)}%`);
+      reload();
+    } catch (err) {
+      showToast('Could not update commission', err.message, 'error');
+    }
+  };
+
+  return (
+    <>
+      <SectionHeader title="Settlements" sub="Money owed to nurseries. Payouts are records for a manual transfer, never automatic bank transfers.">
+        <button onClick={reload} style={btn('#eef4ef', '#2d6a4f')}><RefreshCw size={13} /> Refresh</button>
+      </SectionHeader>
+
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(180px, 100%), 1fr))', gap: 12, marginBottom: 14 }}>
+        <Stat icon={<Wallet size={18} color="#2d6a4f" />} label="Available to settle" value={money(totalAvailable)} />
+        <Stat icon={<Package size={18} color="#92610a" />} label="Pending order payables" value={money(totalPending)} />
+        <Stat icon={<Check size={18} color="#2d6a4f" />} label="Reconciliation" value={data.reconciliation?.ok ? 'OK' : `${data.reconciliation?.discrepancies?.length || 0} issue(s)`} />
+      </div>
+
+      {!data.reconciliation?.ok && (
+        <div style={{ ...card, borderColor: '#f3c2be', background: '#fff8f7', marginBottom: 14, fontSize: 13 }}>
+          <strong>Reconciliation needs attention.</strong> {data.reconciliation?.discrepancies?.length} order(s) have ledger totals that do not match their financial snapshot. Do not settle until reviewed.
         </div>
       )}
 
-      {visible.length === 0 && <Empty>No paid orders yet.</Empty>}
-      <div style={{ display: 'grid', gap: 10 }}>
-        {visible.map(o => (
-          <div key={o.id} style={{ ...card, display: 'flex', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
-            <div style={{ fontSize: 13.5, minWidth: 0 }}>
-              <strong>#{String(o.id).slice(0, 8).toUpperCase()}</strong>
-              <span style={{ color: '#64766b' }}> · {o.customerName || o.customerEmail} → {o.vendorName}</span>
-              <div style={{ color: '#64766b', fontSize: 12.5 }}>
-                {money(o.totalAmount)} · {o.paymentMethod || 'method n/a'} · {fmtDate(o.createdAt)}
+      <div style={{ ...card, marginBottom: 16 }}>
+        <h3 style={{ marginTop: 0, fontSize: 15 }}>Vendor balances</h3>
+        <div style={{ display: 'grid', gap: 8 }}>
+          {(data.vendors || []).map(v => (
+            <div key={v.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap', borderBottom: '1px solid #eef2ee', paddingBottom: 8 }}>
+              <div style={{ fontSize: 13.5 }}>
+                <strong>{v.businessName}</strong>
+                <span style={{ color: '#64766b' }}> · {v.commissionRate}% commission · available {money(v.available)} · pending {money(v.pending)}</span>
+              </div>
+              <div style={{ display: 'flex', gap: 6 }}>
+                <button onClick={() => editRate(v)} style={btn('#eef4ef', '#2d6a4f')}>Rate</button>
+                <button onClick={() => createPayout(v)} disabled={v.available <= 0 || actionBusy === v.id} style={btn('#2d6a4f', '#fff', v.available <= 0 || actionBusy === v.id)}>
+                  {actionBusy === v.id ? 'Working…' : 'Create payout'}
+                </button>
               </div>
             </div>
-            <Chip value={o.paymentStatus} />
-          </div>
-        ))}
+          ))}
+          {!(data.vendors || []).length && <p style={{ color: '#64766b', fontSize: 13.5 }}>No vendors yet.</p>}
+        </div>
+      </div>
+
+      <div style={card}>
+        <h3 style={{ marginTop: 0, fontSize: 15 }}>Payout history</h3>
+        <div style={{ display: 'grid', gap: 8 }}>
+          {(data.payouts || []).map(p => (
+            <div key={p.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap', borderBottom: '1px solid #eef2ee', paddingBottom: 8 }}>
+              <div style={{ fontSize: 13.5 }}>
+                <strong>{p.reference}</strong>
+                <span style={{ color: '#64766b' }}> · {p.businessName} · {money(p.amount)} · {fmtDate(p.createdAt)}</span>
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <Chip value={p.status} />
+                {p.status !== 'paid' && p.status !== 'cancelled' && (
+                  <button onClick={() => markPaid(p)} disabled={actionBusy === p.id} style={btn('#2d6a4f', '#fff', actionBusy === p.id)}>
+                    {actionBusy === p.id ? 'Saving…' : 'Mark paid'}
+                  </button>
+                )}
+              </div>
+            </div>
+          ))}
+          {!(data.payouts || []).length && <p style={{ color: '#64766b', fontSize: 13.5 }}>No payouts recorded.</p>}
+        </div>
       </div>
     </>
   );
@@ -1127,7 +1383,7 @@ function CommunitySection() {
         {visible.map(c => (
           <div key={c.id} style={{ ...card, display: 'flex', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
             <div style={{ display: 'flex', gap: 12, alignItems: 'center', minWidth: 0 }}>
-              {c.imageUrl && <img src={c.imageUrl} alt="" style={{ width: 44, height: 44, borderRadius: 8, objectFit: 'cover' }} />}
+              {c.imageUrl && <img src={api.assetUrl(c.imageUrl)} alt="" style={{ width: 44, height: 44, borderRadius: 8, objectFit: 'cover' }} />}
               <div style={{ fontSize: 13.5, minWidth: 0 }}>
                 <strong style={{ textTransform: 'capitalize' }}>{c.kind}</strong>
                 <span style={{ color: '#64766b' }}> · {c.authorName} · {c.likesCount} likes · {c.commentsCount} comments</span>

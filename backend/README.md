@@ -21,20 +21,42 @@ PAYMENTS_LIVE=false
 then:
 
 ```
-npm run apply-schema        # once
-npm run seed                # optional demo data
+npm run db:migrate:verify   # read-only: what this database already contains
+npm run db:migrate          # applies schema + pending migrations, recorded in schema_migrations
+npm run seed                # optional demo data (development only)
 npm run start:external-db
 ```
 
-## Demo logins (after seeding)
+## Demo logins (opt-in, after seeding)
 
-| Role | Email | Password |
-|---|---|---|
-| Admin | admin@niva.com | admin1234 |
-| Vendor | greenleaf@niva.com | demo1234 |
-| Vendor | urbanplants@niva.com | demo1234 |
-| Vendor | gardenhouse@niva.com | demo1234 |
-| Vendor (unverified) | pottingshed@niva.com | demo1234 |
+No credential is stored in this repository. Demo vendor and reviewer accounts
+are generated only for a development database, with a password you supply:
+
+```bash
+ENABLE_DEMO_ACCOUNTS=true DEMO_ACCOUNT_PASSWORD='<at least 8 characters>' npm run seed
+```
+
+Addresses created: `greenleaf@niva.com`, `urbanplants@niva.com`,
+`gardenhouse@niva.com`, `pottingshed@niva.com` (vendors) and
+`asha@example.com`, `karan@example.com`, `meera@example.com` (customers).
+The password for all of them is `DEMO_ACCOUNT_PASSWORD`.
+
+The seed refuses demo accounts when `NODE_ENV=production`, and refuses to run
+with the flag set but no usable password (it never falls back to a default).
+There is **no seeded administrator**: provision one with
+`node scripts/create-admin.mjs <email> --create`.
+
+Already have demo accounts from an older seed? `node scripts/demo-accounts.mjs list`
+reports them (read-only); `rotate` and `disable` re-key or retire them after an
+explicit confirmation.
+
+The API suites that sign in as a demo vendor (`auth-security`, `orders-api`,
+`services-api`, `tracking-api`) and `e2e_test.sh` read that same password from
+`DEMO_ACCOUNT_PASSWORD` (shell env or `backend/.env`). `orders-api`,
+`tracking-api` and `e2e_test.sh` also restock inventory or approve a store
+through the admin API and read `ADMIN_PASSWORD` (`ADMIN_EMAIL` optional,
+default `admin@niva.com`). Both stop with a clear message when unset — there is
+no built-in fallback.
 
 ## API reference
 
@@ -43,7 +65,7 @@ All bodies/responses are JSON. Authenticated routes need `Authorization: Bearer 
 ### Auth
 | Method | Path | Auth | Description |
 |---|---|---|---|
-| POST | `/api/auth/signup` | — | Create account (`email`, `password`, `fullName?`, `phone?`). First account on an empty DB becomes admin. |
+| POST | `/api/auth/signup` | — | Create account (`email`, `password`, `fullName?`, `phone?`). Always creates a `customer`; no account can self-assign a role. |
 | POST | `/api/auth/login` | — | `{ email, password }` → `{ token, user }` |
 | GET | `/api/auth/me` | ✓ | Current user |
 | PATCH | `/api/auth/me` | ✓ | Update own profile (`fullName`, `phone`, `password`, `avatarUrl`) |

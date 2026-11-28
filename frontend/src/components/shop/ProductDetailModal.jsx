@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { useGarden } from '../../context/GardenContext';
 import ScaleViewer from '../common/ScaleViewer';
+import { assetUrl } from '../../lib/api';
 import { 
   X, 
   Star, 
@@ -21,10 +22,9 @@ export default function ProductDetailModal() {
   const { 
     selectedPlantModal, 
     setSelectedPlantModal, 
-    addToCart, 
-    wishlist, 
+    addToCart,    wishlist,
     toggleWishlist,
-    setIsCheckoutModalOpen 
+    buyNow
   } = useGarden();
 
   const [activeImageIndex, setActiveImageIndex] = useState(0);
@@ -41,9 +41,10 @@ export default function ProductDetailModal() {
   };
 
   const handleBuyNow = () => {
-    addToCart(plant, quantity, 'plant', { silent: true });
     setSelectedPlantModal(null);
-    setIsCheckoutModalOpen(true);
+    // Auth-gated: guests get the login modal with this product + quantity
+    // parked; after sign-in they land back on checkout with it in cart.
+    buyNow(plant, quantity);
   };
 
   return (
@@ -100,7 +101,7 @@ export default function ProductDetailModal() {
               marginBottom: '16px'
             }}>
               <img
-                src={gallery[activeImageIndex] || plant.image}
+                src={assetUrl(gallery[activeImageIndex] || plant.image)}
                 alt={plant.name}
                 style={{ width: '100%', height: '100%', objectFit: 'contain' }}
               />
@@ -123,7 +124,7 @@ export default function ProductDetailModal() {
                       background: '#FFF'
                     }}
                   >
-                    <img src={img} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover', borderRadius: '4px' }} />
+                    <img src={assetUrl(img)} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover', borderRadius: '4px' }} />
                   </button>
                 ))}
               </div>

@@ -1,12 +1,11 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { useGarden } from '../../context/GardenContext';
-import { SOCIETIES_MOCK } from '../../data/categories';
 import { GARDEN_INSPO_LOOKBOOKS } from '../../data/mockData';
 import * as api from '../../lib/api';
+import LendBorrowExchange from './LendBorrowExchange';
 import {
   Heart, MessageCircle, Share2, Sparkles, Building, Camera, Tag,
-  HelpCircle, Trophy, Send, CheckCircle2, ThumbsUp, MapPin, Plus, ArrowUpRight,
-  Bookmark, ShoppingBag,
+  Trophy, Send, ArrowUpRight, Bookmark, ShoppingBag,
 } from 'lucide-react';
 
 // Community = the single social home of NIVA (per IA): Community Feed
@@ -14,9 +13,10 @@ import {
 // Lookbooks, so there is exactly one Inspiration destination in the app),
 // Plant Care / Tips, Questions, Discussions (society), Exchange + Challenges
 // stay as community features. Feed posts persist to the backend
-// (community_posts); likes and comments are real and per-user.
-// Society/Exchange/Challenges/Lookbooks keep their existing local
-// interactions (no fabricated backend).
+// (community_posts); likes and comments are real and per-user. The Exchange
+// tab (Lend & Borrow) is real server state too: listings, requests and 1:1
+// message threads come from /api/lend (PostgreSQL), scoped to the member's
+// society. Society RSVP/route and Challenges keep their local interactions.
 
 // Shared category filter for the unified Community + Inspiration page.
 const INSPO_CATEGORIES = ['All', 'Plants', 'Seeds', 'Pots', 'Gardens'];
@@ -35,10 +35,27 @@ function guessCategory(text) {
 }
 
 export default function CommunityView() {
-  const { currentSociety, setIsLocationModalOpen, showToast, user, setIsAuthModalOpen, setAuthModalMode, setActivePlantId, setSelectedInspoModal, wishlist, toggleWishlist } = useGarden();
+  const { currentSociety, currentCity, setIsLocationModalOpen, showToast, user, setIsAuthModalOpen, setAuthModalMode, setActivePlantId, setSelectedInspoModal, wishlist, toggleWishlist } = useGarden();
 
   const [activeTabSub, setActiveTabSub] = useState('feed'); // 'feed' | 'inspiration' | 'tips' | 'society' | 'exchange' | 'qa' | 'challenges'
   const [inspoFilter, setInspoFilter] = useState('All');
+  // Local-only community actions (RSVP/route/contact) show their state on the
+  // card itself instead of firing a notification over the page.
+  const [localActions, setLocalActions] = useState({});
+  const toggleLocalAction = (key) => setLocalActions(prev => ({ ...prev, [key]: !prev[key] }));
+  // Copy-link feedback lives on the share button itself ("Copied") instead of
+  // firing a toast over the feed.
+  const [copiedPostId, setCopiedPostId] = useState(null);
+  const copyPostLink = (postId) => {
+    const url = `${window.location.origin}${window.location.pathname}#/community`;
+    navigator.clipboard?.writeText(url).then(
+      () => {
+        setCopiedPostId(postId);
+        setTimeout(() => setCopiedPostId(prev => (prev === postId ? null : prev)), 2000);
+      },
+      () => { /* clipboard blocked — nothing to announce */ },
+    );
+  };
 
   // A tapped plant tag opens that species' product page. Tag text is a
   // display name ("Calathea Medallion"), so resolve it to a catalog plant
@@ -62,29 +79,9 @@ export default function CommunityView() {
     }
   }, [setActivePlantId, showToast]);
 
-  // Exchange feature keeps its existing local content interactions — a
-  // community noticeboard, not marketplace data (no fabricated backend).
-  const [exchangeListings] = useState([
-    {
-      id: 'ex-1', type: 'Free', title: 'Rooted Pothos cuttings — give away',
-      description: 'Three healthy variegated pothos cuttings, rooted in water. Pickup from Tower B lobby this weekend.',
-      lister: 'Meera Iyer', distance: '0.4 km',
-      image: 'https://images.unsplash.com/photo-1509423350716-97f9360b4e09?auto=format&fit=crop&w=800&q=80',
-    },
-    {
-      id: 'ex-2', type: 'Exchange', title: 'Jade plant sapling for any herb',
-      description: '8-month-old jade sapling in a 4-inch terracotta pot. Looking for tulsi, mint or any cooking herb.',
-      lister: 'Karan Malhotra', distance: '0.8 km',
-      image: 'https://images.unsplash.com/photo-1459156212016-c812468e2115?auto=format&fit=crop&w=800&q=80',
-    },
-    {
-      id: 'ex-3', type: 'Sell', title: 'Set of 3 terracotta planters — ₹350',
-      description: 'Barely used, 6-inch terracotta planters with drainage trays. Moving out, so letting them go.',
-      price: 350, lister: 'Asha Verma', distance: '1.1 km',
-      image: 'https://images.unsplash.com/photo-1485955900006-10f4d324d411?auto=format&fit=crop&w=800&q=80',
-    },
-  ]);
-  const [exchangeFilter, setExchangeFilter] = useState('All'); // 'All' | 'Free' | 'Exchange' | 'Sell'
+  // Exchange (Lend & Borrow) is real server state now — listings, requests
+  // and neighbour message threads live in PostgreSQL behind /api/lend and are
+  // rendered by LendBorrowExchange. No local noticeboard data remains here.
 
   // ------- Feed state (real backend) -------
   const [posts, setPosts] = useState([]);
@@ -98,6 +95,14 @@ export default function CommunityView() {
   const [newQuestion, setNewQuestion] = useState('');
   const [questionBusy, setQuestionBusy] = useState(false);
 
+  // Escape dismisses the post composer — same affordance as the ✕/backdrop.
+  useEffect(() => {
+    if (!isNewPostModalOpen) return;
+    const onKey = (e) => { if (e.key === 'Escape') setIsNewPostModalOpen(false); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [isNewPostModalOpen]);
+
   const loadPosts = useCallback(() => {
     setLoadingPosts(true);
     setPostsError(null);
@@ -109,10 +114,10 @@ export default function CommunityView() {
 
   useEffect(() => { loadPosts(); }, [loadPosts]);
 
-  const requireLogin = (feature) => {
+  const requireLogin = () => {
+    // The auth modal is the feedback — no toast.
     setAuthModalMode('login');
     setIsAuthModalOpen(true);
-    showToast('Log in to join in', `${feature} needs a NIVA account.`, 'info');
   };
 
   // Like toggle — optimistic, reverts on failure.
@@ -136,10 +141,10 @@ export default function CommunityView() {
     setNewCommentText(prev => ({ ...prev, [post.id]: '' }));
     try {
       const res = await api.commentOnCommunityPost(post.id, text);
+      // The comment appears in the thread immediately.
       setPosts(prev => prev.map(p => p.id === post.id
         ? { ...p, comments: res.comments, commentsCount: res.comments.length }
         : p));
-      showToast('Comment Posted 💬', 'Your response has been published.');
     } catch (err) {
       setNewCommentText(prev => ({ ...prev, [post.id]: text }));
       showToast('Could not comment', err.message, 'error');
@@ -157,7 +162,7 @@ export default function CommunityView() {
       setPosts(prev => [created, ...prev]);
       setNewPostCaption('');
       setIsNewPostModalOpen(false);
-      showToast('Post Shared! 🌿', 'Your post is now live on the community feed.');
+      // The new post is already at the top of the feed.
     } catch (err) {
       showToast('Could not post', err.message, 'error');
     } finally { setPostingBusy(false); }
@@ -174,7 +179,7 @@ export default function CommunityView() {
       const created = await api.createCommunityPost({ kind: 'question', caption: text });
       setPosts(prev => [created, ...prev]);
       setNewQuestion('');
-      showToast('Question Posted ❓', 'Fellow growers can now answer in the comments.');
+      // The question is already at the top of the feed.
     } catch (err) {
       showToast('Could not post your question', err.message, 'error');
     } finally { setQuestionBusy(false); }
@@ -235,7 +240,7 @@ export default function CommunityView() {
             onClick={() => setActiveTabSub('exchange')}
             className={`filter-chip ${activeTabSub === 'exchange' ? 'active' : ''}`}
           >
-            🌿 Local Plant Exchange ({exchangeListings.length})
+            🌿 Lend &amp; Borrow
           </button>
 
           <button
@@ -315,7 +320,7 @@ export default function CommunityView() {
                   {post.imageUrl && (
                     <div style={{ position: 'relative', minHeight: '280px', maxHeight: '480px', background: '#000' }}>
                       <img
-                        src={post.imageUrl}
+                        src={api.assetUrl(post.imageUrl)}
                         alt={post.caption}
                         style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
                       />
@@ -358,16 +363,17 @@ export default function CommunityView() {
                       </div>
 
                       <button
-                        onClick={() => {
-                          const url = `${window.location.origin}${window.location.pathname}#/community`;
-                          navigator.clipboard?.writeText(url).then(
-                            () => showToast('Link Copied! 🔗', 'Post link copied to clipboard.'),
-                            () => {}
-                          );
+                        onClick={() => copyPostLink(post.id)}
+                        aria-label={copiedPostId === post.id ? 'Link copied' : 'Copy post link'}
+                        style={{
+                          color: copiedPostId === post.id ? 'var(--color-forest)' : 'var(--color-charcoal-light)',
+                          display: 'flex', alignItems: 'center', gap: '4px',
                         }}
-                        style={{ color: 'var(--color-charcoal-light)' }}
                       >
                         <Share2 size={18} />
+                        <span aria-live="polite" style={{ fontSize: '0.72rem', fontWeight: 700 }}>
+                          {copiedPostId === post.id ? 'Copied' : ''}
+                        </span>
                       </button>
                     </div>
 
@@ -448,7 +454,7 @@ export default function CommunityView() {
                   {currentSociety.name}
                 </h3>
                 <p style={{ fontSize: '0.82rem', color: 'var(--color-charcoal-muted)', marginBottom: '16px' }}>
-                  {currentSociety.members} neighbors sharing balcony updates.
+                  Neighbors sharing balcony updates and plant swaps.
                 </p>
 
                 <button
@@ -547,7 +553,7 @@ export default function CommunityView() {
                     return (
                       <div key={item.id} onClick={() => setSelectedInspoModal(item)} className="card-base" style={{ cursor: 'pointer', overflow: 'hidden', position: 'relative' }}>
                         <div style={{ position: 'relative', height: 200 }}>
-                          <img src={item.image} alt={item.title} style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} />
+                          <img src={api.assetUrl(item.image)} alt={item.title} style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} />
                           <button
                             onClick={(e) => { e.stopPropagation(); toggleWishlist(item.id); }}
                             style={{ position: 'absolute', top: 10, right: 10, width: 32, height: 32, borderRadius: '50%', background: 'rgba(255,255,255,0.9)', display: 'flex', alignItems: 'center', justifyContent: 'center', boxShadow: 'var(--shadow-sm)' }}
@@ -588,7 +594,7 @@ export default function CommunityView() {
                 {inspoPosts.map(post => (
                   <article key={post.id} className="card-base" style={{ overflow: 'hidden', padding: 0 }}>
                     {post.imageUrl && (
-                      <img src={post.imageUrl} alt={post.caption} style={{ width: '100%', height: 190, objectFit: 'cover', display: 'block' }} />
+                      <img src={api.assetUrl(post.imageUrl)} alt={post.caption} style={{ width: '100%', height: 190, objectFit: 'cover', display: 'block' }} />
                     )}
                     <div style={{ padding: '14px 16px' }}>
                       <div style={{ fontSize: '0.74rem', color: 'var(--color-charcoal-muted)', marginBottom: 6 }}>
@@ -633,7 +639,7 @@ export default function CommunityView() {
                   {currentSociety.name}
                 </h2>
                 <p style={{ fontSize: '0.88rem', color: 'var(--color-charcoal-muted)' }}>
-                  {currentSociety.members} Residents • {currentSociety.posts} Balcony Transformations
+                  {[currentSociety.city, currentCity?.state].filter(Boolean).join(' · ')} • Resident plant community
                 </p>
               </div>
 
@@ -656,10 +662,11 @@ export default function CommunityView() {
                   Clubhouse Amphitheatre • Saturday 10:00 AM. Bring your spare cuttings, rooted pothos, and heirloom seeds.
                 </p>
                 <button
-                  onClick={() => showToast('RSVP Confirmed! 📅', 'Added to your society calendar.')}
+                  onClick={() => toggleLocalAction('seedSwap')}
                   className="btn btn-primary btn-sm"
+                  aria-pressed={!!localActions.seedSwap}
                 >
-                  RSVP Attending (38 going)
+                  {localActions.seedSwap ? "You're attending ✓" : 'RSVP Attending (38 going)'}
                 </button>
               </div>
 
@@ -671,10 +678,11 @@ export default function CommunityView() {
                   5 neighboring apartments in Tower 4 & 6 booked Friday morning mali visits. Join the route and save 25% on service charges!
                 </p>
                 <button
-                  onClick={() => showToast('Group Route Joined! 🛵', 'Gardener visit added at 25% group discount.')}
+                  onClick={() => toggleLocalAction('groupRoute')}
                   className="btn btn-terracotta btn-sm"
+                  aria-pressed={!!localActions.groupRoute}
                 >
-                  Join Route (Save 25%)
+                  {localActions.groupRoute ? 'Route joined ✓ · 25% off' : 'Join Route (Save 25%)'}
                 </button>
               </div>
 
@@ -683,87 +691,17 @@ export default function CommunityView() {
         )}
 
         {/* =========================================================================
-            TAB 3: LOCAL PLANT EXCHANGE (Spec #31)
+            TAB 3: LEND & BORROW — real listings / requests / message threads
+            (server state via /api/lend; see LendBorrowExchange.jsx)
            ========================================================================= */}
         {activeTabSub === 'exchange' && (
-          <div>
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '24px', flexWrap: 'wrap', gap: '14px' }}>
-              <div>
-                <h3 style={{ fontFamily: 'var(--font-serif)', fontSize: '1.75rem', color: 'var(--color-forest)' }}>
-                  Neighbor Plant & Cutting Exchange
-                </h3>
-                <p style={{ fontSize: '0.86rem', color: 'var(--color-charcoal-muted)' }}>
-                  Swap propagation cuttings, give away surplus saplings, and buy pre-loved terracotta planters.
-                </p>
-              </div>
-
-              {/* Filter Pills */}
-              <div style={{ display: 'flex', gap: '8px' }}>
-                {['All', 'Free', 'Exchange', 'Sell'].map(flt => (
-                  <button
-                    key={flt}
-                    onClick={() => setExchangeFilter(flt)}
-                    className={`filter-chip ${exchangeFilter === flt ? 'active' : ''}`}
-                    style={{ fontSize: '0.8rem', padding: '6px 14px' }}
-                  >
-                    {flt}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            {/* Exchange Listings Grid */}
-            <div style={{
-              display: 'grid',
-              gridTemplateColumns: 'repeat(auto-fill, minmax(min(320px, 100%), 1fr))',
-              gap: '24px'
-            }}>
-              {exchangeListings
-                .filter(item => exchangeFilter === 'All' || item.type === exchangeFilter)
-                .map(item => (
-                  <div
-                    key={item.id}
-                    className="card-base"
-                    style={{ padding: '20px', display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}
-                  >
-                    <div>
-                      <div style={{ height: '180px', borderRadius: 'var(--radius-md)', overflow: 'hidden', marginBottom: '14px', position: 'relative' }}>
-                        <img src={item.image} alt={item.title} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
-                        <span className={`badge ${item.type === 'Free' ? 'badge-success' : item.type === 'Exchange' ? 'badge-gold' : 'badge-terracotta'}`} style={{ position: 'absolute', top: '10px', left: '10px' }}>
-                          {item.type} {item.price ? `• ₹${item.price}` : ''}
-                        </span>
-                      </div>
-
-                      <h4 style={{ fontFamily: 'var(--font-serif)', fontSize: '1.2rem', color: 'var(--color-forest)', lineHeight: '1.25' }}>
-                        {item.title}
-                      </h4>
-                      <p style={{ fontSize: '0.82rem', color: 'var(--color-charcoal)', marginTop: '6px', lineHeight: '1.4' }}>
-                        {item.description}
-                      </p>
-                      {item.lookingFor && (
-                        <div style={{ fontSize: '0.78rem', color: 'var(--color-terracotta)', fontWeight: '600', marginTop: '6px' }}>
-                          🔄 {item.lookingFor}
-                        </div>
-                      )}
-                    </div>
-
-                    <div style={{ paddingTop: '14px', borderTop: '1px solid var(--color-border)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginTop: '14px' }}>
-                      <div style={{ fontSize: '0.74rem', color: 'var(--color-charcoal-muted)' }}>
-                        <div>{item.lister}</div>
-                        <span style={{ color: 'var(--color-forest)', fontWeight: '600' }}>{item.distance}</span>
-                      </div>
-
-                      <button
-                        onClick={() => showToast('Message Sent! 📩', `Connected with ${item.lister.split(' ')[0]}`)}
-                        className="btn btn-sage btn-sm"
-                      >
-                        Contact Neighbor
-                      </button>
-                    </div>
-                  </div>
-                ))}
-            </div>
-          </div>
+          <LendBorrowExchange
+            currentSociety={currentSociety}
+            user={user}
+            showToast={showToast}
+            onRequireLogin={() => { setAuthModalMode('login'); setIsAuthModalOpen(true); }}
+            onOpenLocation={() => setIsLocationModalOpen(true)}
+          />
         )}
 
         {/* =========================================================================
@@ -908,10 +846,7 @@ export default function CommunityView() {
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', paddingTop: '14px', borderTop: '1px solid var(--color-border)' }}>
                   <span style={{ fontSize: '0.76rem', color: 'var(--color-charcoal-light)' }}>{chal.participants}</span>
                   <button
-                    onClick={() => {
-                      setIsNewPostModalOpen(true);
-                      showToast('Joined Quest! 🌿', `You are enrolled in ${chal.title}`);
-                    }}
+                    onClick={() => setIsNewPostModalOpen(true)}
                     className="btn btn-primary btn-sm"
                   >
                     Post Progress

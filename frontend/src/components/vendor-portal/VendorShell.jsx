@@ -2,9 +2,10 @@ import React, { useState } from 'react';
 import { useGarden } from '../../context/GardenContext';
 import { NivaSymbol } from '../brand/NivaLogo';
 import { VENDOR_PAGES } from '../../routes';
+import { navigateToHash } from '../../lib/router';
 import {
   LayoutDashboard, Leaf, ShoppingBag,
-  Store, Settings, Menu, X, LogOut, Wrench, Camera,
+  Store, Settings, Menu, X, LogOut, Wrench, Camera, Eye, Wallet,
 } from 'lucide-react';
 
 // Business console for vendors: fixed sidebar on desktop, drawer on mobile.
@@ -13,8 +14,10 @@ import {
 const NAV = [
   { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
   { id: 'orders', label: 'Orders', icon: ShoppingBag },
+  { id: 'earnings', label: 'Earnings', icon: Wallet },
   { id: 'products', label: 'Listings', icon: Leaf },
-  { id: 'installers', label: 'Services', icon: Wrench },
+  { id: 'services', label: 'My Services', icon: Wrench },
+  { id: 'installers', label: 'Installers', icon: Wrench },
   { id: 'store', label: 'Storefront', icon: Store },
   { id: 'show-your-work', label: 'Show Your Work', icon: Camera },
   { id: 'settings', label: 'Settings', icon: Settings },
@@ -112,6 +115,19 @@ export default function VendorShell({ page, children, onNavigate, onLogout, vend
         {brand}
         <div style={{ padding: '12px 10px', flex: 1, display: 'flex', flexDirection: 'column' }}>
           {navList}
+          {/* §13: Customer View — see the marketplace exactly as a customer
+              does (reuses the real customer UI; no duplication). */}
+          <button
+            onClick={() => { setDrawerOpen(false); navigateToHash('#/'); }}
+            style={{
+              display: 'flex', alignItems: 'center', gap: 10, marginTop: 10,
+              padding: '10px 14px', borderRadius: 'var(--radius-md)',
+              fontSize: '0.85rem', fontWeight: 600, color: 'rgba(255,255,255,0.72)',
+              background: 'transparent', border: 'none', cursor: 'pointer', textAlign: 'left',
+            }}
+          >
+            <Eye size={16} /> Customer View
+          </button>
         </div>
         {storeChip}
       </aside>

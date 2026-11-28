@@ -10,7 +10,11 @@ import {
   updateVendorProfile,
   vendorLogout,
 } from '../../lib/vendorsApi';
+import {
+  AVAILABILITY, AVAILABILITY_LABELS, availabilityForQty,
+} from '../../lib/availability';
 import { InstallersSection } from './InstallersSection';
+import ServicesSection from './ServicesSection';
 import {
   Eye,
   MessageSquare,
@@ -30,11 +34,13 @@ import {
   Package,
   Upload,
   Star,
+  Wallet,
 } from 'lucide-react';
 
 const TABS = [
   { id: 'overview', label: 'Overview' },
   { id: 'orders', label: 'Orders' },
+  { id: 'earnings', label: 'Earnings' },
   { id: 'plants', label: 'Listings' },
   { id: 'installers', label: 'Services' },
   { id: 'store', label: 'Storefront' },
@@ -58,7 +64,7 @@ const labelStyle = {
   marginBottom: '5px',
 };
 
-const AVAILABILITY_OPTIONS = ['In Stock', 'Low Stock', 'Out of Stock'];
+const AVAILABILITY_OPTIONS = AVAILABILITY_LABELS;
 
 const NEXT_STATUS = {
   pending: ['accepted', 'declined'],
@@ -117,6 +123,14 @@ function PlantFormModal({ open, onClose, onSave, initial, categories }) {
   }));
   const [uploading, setUploading] = useState(false);
   const [uploadError, setUploadError] = useState(null);
+
+  // Escape closes the plant form — same affordance as the ✕/backdrop.
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e) => { if (e.key === 'Escape') onClose(); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open, onClose]);
 
   if (!open) return null;
 
@@ -191,7 +205,7 @@ function PlantFormModal({ open, onClose, onSave, initial, categories }) {
           <label style={labelStyle}>Plant Image</label>
           <div style={{ display: 'flex', gap: '10px', alignItems: 'center', marginBottom: '12px' }}>
             {form.image && (
-              <img src={form.image} alt="" style={{ width: 46, height: 46, borderRadius: 'var(--radius-md)', objectFit: 'cover' }} />
+              <img src={api.assetUrl(form.image)} alt="" style={{ width: 46, height: 46, borderRadius: 'var(--radius-md)', objectFit: 'cover' }} />
             )}
             <label style={{
               display: 'inline-flex', alignItems: 'center', gap: '6px', cursor: 'pointer',
@@ -329,21 +343,28 @@ export default function VendorDashboard({ vendor, onVendorUpdate, onLogout, sect
     }
   };
 
+  // Listings are archived, not deleted: the product, its reviews, images and
+  // past order references are kept, and NIVA support can restore it.
   const handleDelete = async (listing) => {
-    if (!window.confirm(`Remove "${listing.name}" from your store?`)) return;
+    if (!window.confirm(`Archive "${listing.name}"?\n\nIt will be hidden from your storefront and cannot be ordered. Nothing is deleted — images, reviews and order history are kept.`)) return;
     try {
       await deleteVendorPlant(listing.id);
-      showToast('Plant removed', `${listing.name} was delisted from your store.`);
+      showToast('Plant archived', `${listing.name} is hidden from your store. Contact NIVA support to restore it.`);
       bump();
     } catch (err) {
-      showToast('Could not delete', err.message, 'error');
+      showToast('Could not archive', err.message, 'error');
     }
   };
 
   const toggleAvailability = async (listing) => {
-    const next = listing.availability === 'Out of Stock' ? 'In Stock' : 'Out of Stock';
+    const next = listing.availability === AVAILABILITY.OUT_OF_STOCK
+      ? availabilityForQty(listing.quantity || 1)
+      : AVAILABILITY.OUT_OF_STOCK;
     try {
-      await updateVendorPlant(listing.id, { availability: next, quantity: next === 'Out of Stock' ? 0 : undefined });
+      await updateVendorPlant(listing.id, {
+        availability: next,
+        quantity: next === AVAILABILITY.OUT_OF_STOCK ? 0 : undefined,
+      });
       showToast('Availability updated', `${listing.name} marked ${next}.`);
       bump();
     } catch (err) {
@@ -381,7 +402,7 @@ export default function VendorDashboard({ vendor, onVendorUpdate, onLogout, sect
       }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: '14px' }}>
           <img
-            src={vendor.logoImage}
+            src={api.assetUrl(vendor.logoImage)}
             alt=""
             style={{ width: '54px', height: '54px', borderRadius: 'var(--radius-lg)', objectFit: 'cover' }}
           />
@@ -501,6 +522,7 @@ export default function VendorDashboard({ vendor, onVendorUpdate, onLogout, sect
 
       {/* --- INSTALLERS --- */}
       {tab === 'installers' && <InstallersSection vendorSlug={vendor.slug} showToast={showToast} />}
+      {tab === 'services' && <ServicesSection />}
 
       {/* --- REVIEWS --- */}
       {tab === 'reviews' && <ReviewsSection vendorSlug={vendor.slug} />}
@@ -540,7 +562,7 @@ export default function VendorDashboard({ vendor, onVendorUpdate, onLogout, sect
                 }}
               >
                 <img
-                  src={l.image || (l.images && l.images[0])}
+                  src={api.assetUrl(l.image || (l.images && l.images[0]))}
                   alt=""
                   style={{ width: '48px', height: '48px', borderRadius: 'var(--radius-md)', objectFit: 'cover', flexShrink: 0 }}
                 />
@@ -548,9 +570,24 @@ export default function VendorDashboard({ vendor, onVendorUpdate, onLogout, sect
                 <div style={{ flex: 1, minWidth: 0 }}>
                   <div style={{ fontWeight: '700', fontSize: '0.9rem', color: 'var(--color-forest)' }}>
                     {l.name}
+                    {l.archivedAt && (
+                      <span
+                        style={{
+                          marginLeft: '8px', fontSize: '0.6rem', fontWeight: 800,
+                          letterSpacing: '0.05em', textTransform: 'uppercase',
+                          padding: '2px 7px', borderRadius: 'var(--radius-full)',
+                          background: 'rgba(0,0,0,0.07)', color: 'var(--color-charcoal)',
+                        }}
+                        title="Hidden from your storefront — NIVA support can restore it"
+                      >
+                        Archived
+                      </span>
+                    )}
                   </div>
                   <div style={{ fontSize: '0.76rem', color: 'var(--color-charcoal-muted)' }}>
-                    {categoryName(l.categoryId) || l.categoryName || l.category || '—'} · Qty {l.quantity ?? 0}
+                    {l.archivedAt
+                      ? 'Hidden from customers · inventory and order history kept'
+                      : `${categoryName(l.categoryId) || l.categoryName || l.category || '—'} · Qty ${l.quantity ?? 0}`}
                   </div>
                 </div>
 
@@ -566,8 +603,8 @@ export default function VendorDashboard({ vendor, onVendorUpdate, onLogout, sect
                     padding: '4px 10px',
                     borderRadius: 'var(--radius-full)',
                     flexShrink: 0,
-                    color: l.availability === 'Out of Stock' ? '#C62828' : '#2E7D32',
-                    background: l.availability === 'Out of Stock' ? 'rgba(198,40,40,0.1)' : 'rgba(46,125,50,0.1)',
+                    color: l.availability === AVAILABILITY.OUT_OF_STOCK ? '#C62828' : '#2E7D32',
+                    background: l.availability === AVAILABILITY.OUT_OF_STOCK ? 'rgba(198,40,40,0.1)' : 'rgba(46,125,50,0.1)',
                   }}
                   title="Toggle availability"
                 >
@@ -585,7 +622,7 @@ export default function VendorDashboard({ vendor, onVendorUpdate, onLogout, sect
                   <button
                     onClick={() => handleDelete(l)}
                     style={{ padding: '7px', borderRadius: 'var(--radius-md)', background: 'rgba(198,40,40,0.08)' }}
-                    title="Delete"
+                    title="Archive listing"
                   >
                     <Trash2 size={14} color="#C62828" />
                   </button>
@@ -595,6 +632,8 @@ export default function VendorDashboard({ vendor, onVendorUpdate, onLogout, sect
           </div>
         </div>
       )}
+
+      {tab === 'earnings' && <EarningsSection />}
 
       {/* --- ORDERS --- */}
       {tab === 'orders' && (
@@ -650,7 +689,7 @@ export default function VendorDashboard({ vendor, onVendorUpdate, onLogout, sect
 
                 {order.items.map(item => (
                   <div key={item.id} style={{ display: 'flex', gap: 10, alignItems: 'center', marginBottom: 6 }}>
-                    {item.image && <img src={item.image} alt="" style={{ width: 38, height: 38, borderRadius: 8, objectFit: 'cover' }} />}
+                    {item.image && <img src={api.assetUrl(item.image)} alt="" style={{ width: 38, height: 38, borderRadius: 8, objectFit: 'cover' }} />}
                     <div style={{ flex: 1, fontSize: '0.84rem' }}>
                       <div style={{ fontWeight: 600 }}>{item.plantName}</div>
                       <div style={{ fontSize: '0.74rem', color: 'var(--color-charcoal-muted)' }}>₹{item.unitPrice} × {item.quantity}</div>
@@ -722,7 +761,7 @@ export default function VendorDashboard({ vendor, onVendorUpdate, onLogout, sect
 
 // Real listings for the logged-in vendor (their own store, any status).
 async function getVendorOwnListingsReal() {
-  const res = await fetch('/api/my-plants', {
+  const res = await fetch(`${api.API_BASE}/api/my-plants`, {
     headers: { Authorization: `Bearer ${api.getToken() || ''}` },
   });
   if (!res.ok) throw new Error('Failed to load your listings.');
@@ -733,8 +772,93 @@ async function getVendorOwnListingsReal() {
   }));
 }
 
+/* ---------------- Vendor Earnings ---------------- */
+function EarningsSection() {
+  const { showToast } = useGarden();
+  const [data, setData] = useState(null);
+  const [error, setError] = useState(null);
+  const [loading, setLoading] = useState(true);
+
+  const load = useCallback(() => {
+    setLoading(true);
+    setError(null);
+    api.getVendorEarnings()
+      .then(setData)
+      .catch(err => setError(err.message || 'Could not load earnings.'))
+      .finally(() => setLoading(false));
+  }, []);
+
+  useEffect(() => { load(); }, [load]);
+
+  const copy = async (value) => {
+    try {
+      await navigator.clipboard.writeText(String(value));
+      showToast('Copied', 'Reference copied to clipboard.');
+    } catch { showToast('Copy failed', 'Select the reference manually.', 'error'); }
+  };
+
+  if (loading && !data) return <p style={{ color: 'var(--color-charcoal-muted)', fontSize: '0.86rem' }}>Loading earnings…</p>;
+  if (error && !data) return <div style={{ padding: '14px 18px', borderRadius: 'var(--radius-md)', background: 'rgba(198,40,40,0.08)', color: '#C62828', fontSize: '0.86rem' }}>{error}</div>;
+
+  return (
+    <div>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
+        <div>
+          <h2 style={{ fontFamily: 'var(--font-serif)', fontSize: '1.3rem', color: 'var(--color-forest)', margin: 0 }}>Earnings & settlements</h2>
+          <p style={{ fontSize: '0.82rem', color: 'var(--color-charcoal-muted)', margin: '4px 0 0' }}>
+            Your configured commission is {data?.commissionRate ?? '—'}%. NIVA records payouts here after an operator confirms the transfer.
+          </p>
+        </div>
+        <button onClick={load} className="btn btn-secondary btn-sm" style={{ padding: '9px 15px' }}>Refresh</button>
+      </div>
+
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(160px, 100%), 1fr))', gap: 14, marginBottom: 20 }}>
+        <StatCard icon={Wallet} label="Available to settle" value={`₹${Number(data?.available || 0).toLocaleString('en-IN')}`} />
+        <StatCard icon={Clock} label="Pending orders" value={`₹${Number(data?.pending || 0).toLocaleString('en-IN')}`} />
+        <StatCard icon={Package} label="Reserved for payout" value={`₹${Number(data?.payoutPending || 0).toLocaleString('en-IN')}`} />
+        <StatCard icon={Check} label="Paid out" value={`₹${Number(data?.paid || 0).toLocaleString('en-IN')}`} />
+      </div>
+
+      {error && <div style={{ color: '#C62828', fontSize: '0.82rem', marginBottom: 12 }}>{error}</div>}
+
+      <div className="card-base" style={{ padding: '18px 20px', marginBottom: 16 }}>
+        <h3 style={{ fontFamily: 'var(--font-serif)', fontSize: '1.05rem', color: 'var(--color-forest)', margin: '0 0 10px' }}>Payout history</h3>
+        {!(data?.payouts || []).length && <p style={{ fontSize: '0.84rem', color: 'var(--color-charcoal-muted)' }}>No payouts recorded yet.</p>}
+        {(data?.payouts || []).map(p => (
+          <div key={p.id} style={{ display: 'flex', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap', borderBottom: '1px solid var(--color-border)', padding: '8px 0', fontSize: '0.82rem' }}>
+            <button onClick={() => copy(p.reference)} style={{ background: 'none', border: 'none', padding: 0, cursor: 'pointer', color: 'var(--color-forest)', fontWeight: 700 }} title="Copy reference">{p.reference}</button>
+            <span>₹{Number(p.amount).toLocaleString('en-IN')} · {p.status} · {new Date(p.createdAt).toLocaleDateString('en-IN')}</span>
+          </div>
+        ))}
+      </div>
+
+      <div className="card-base" style={{ padding: '18px 20px' }}>
+        <h3 style={{ fontFamily: 'var(--font-serif)', fontSize: '1.05rem', color: 'var(--color-forest)', margin: '0 0 10px' }}>Ledger</h3>
+        {!(data?.entries || []).length && <p style={{ fontSize: '0.84rem', color: 'var(--color-charcoal-muted)' }}>Ledger entries appear when orders are paid or completed.</p>}
+        <div style={{ overflowX: 'auto' }}>
+          <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.8rem' }}>
+            <thead><tr style={{ textAlign: 'left', color: 'var(--color-charcoal-muted)' }}><th style={{ padding: '6px 8px' }}>Date</th><th style={{ padding: '6px 8px' }}>Type</th><th style={{ padding: '6px 8px' }}>Order</th><th style={{ padding: '6px 8px', textAlign: 'right' }}>Amount</th><th style={{ padding: '6px 8px' }}>Status</th></tr></thead>
+            <tbody>
+              {(data?.entries || []).map(e => (
+                <tr key={e.id} style={{ borderTop: '1px solid var(--color-border)' }}>
+                  <td style={{ padding: '6px 8px', whiteSpace: 'nowrap' }}>{new Date(e.createdAt).toLocaleDateString('en-IN')}</td>
+                  <td style={{ padding: '6px 8px', textTransform: 'capitalize' }}>{e.entryType.replace(/_/g, ' ')}</td>
+                  <td style={{ padding: '6px 8px', fontFamily: 'monospace', fontSize: '0.73rem' }}>#{String(e.orderId).slice(0, 8)}</td>
+                  <td style={{ padding: '6px 8px', textAlign: 'right', fontWeight: 700, color: Number(e.amount) < 0 ? '#C62828' : '#2E7D32' }}>₹{Number(e.amount).toLocaleString('en-IN')}</td>
+                  <td style={{ padding: '6px 8px', textTransform: 'capitalize' }}>{e.status.replace(/_/g, ' ')}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 /* ---------------- Store Profile Form ---------------- */
 function StoreProfileForm({ vendor, onSaved }) {
+  const { showToast } = useGarden();
   const [form, setForm] = useState({
     businessName: vendor.businessName || '',
     tagline: vendor.tagline || '',
@@ -766,7 +890,7 @@ function StoreProfileForm({ vendor, onSaved }) {
       const { url } = await api.uploadVendorImage(file, kind);
       setForm(prev => ({ ...prev, [kind === 'cover' ? 'coverImage' : 'logoImage']: url }));
     } catch (err) {
-      alert(`Upload failed: ${err.message}`);
+      showToast('Upload failed', err.message, 'error');
     } finally {
       setUploading(null);
     }
@@ -779,7 +903,7 @@ function StoreProfileForm({ vendor, onSaved }) {
       const updated = await updateVendorProfile(vendor.id, form);
       onSaved(updated);
     } catch (err) {
-      alert(`Could not save: ${err.message}`);
+      showToast('Could not save', err.message, 'error');
     } finally {
       setSaving(false);
     }
@@ -835,7 +959,7 @@ function StoreProfileForm({ vendor, onSaved }) {
 
       <label style={labelStyle}>Cover Image</label>
       <div style={{ display: 'flex', gap: 10, alignItems: 'center', marginBottom: 12 }}>
-        {form.coverImage && <img src={form.coverImage} alt="" style={{ width: 64, height: 40, borderRadius: 8, objectFit: 'cover' }} />}
+        {form.coverImage && <img src={api.assetUrl(form.coverImage)} alt="" style={{ width: 64, height: 40, borderRadius: 8, objectFit: 'cover' }} />}
         <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, cursor: 'pointer', padding: '8px 13px', borderRadius: 'var(--radius-md)', border: '1px dashed var(--color-border)', fontSize: '0.8rem', fontWeight: 600 }}>
           <Upload size={13} /> {uploading === 'cover' ? 'Uploading…' : 'Upload cover'}
           <input type="file" accept="image/*" style={{ display: 'none' }} onChange={handleUpload('cover')} disabled={uploading === 'cover'} />
@@ -844,7 +968,7 @@ function StoreProfileForm({ vendor, onSaved }) {
 
       <label style={labelStyle}>Logo Image</label>
       <div style={{ display: 'flex', gap: 10, alignItems: 'center', marginBottom: 12 }}>
-        {form.logoImage && <img src={form.logoImage} alt="" style={{ width: 40, height: 40, borderRadius: 8, objectFit: 'cover' }} />}
+        {form.logoImage && <img src={api.assetUrl(form.logoImage)} alt="" style={{ width: 40, height: 40, borderRadius: 8, objectFit: 'cover' }} />}
         <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, cursor: 'pointer', padding: '8px 13px', borderRadius: 'var(--radius-md)', border: '1px dashed var(--color-border)', fontSize: '0.8rem', fontWeight: 600 }}>
           <Upload size={13} /> {uploading === 'logo' ? 'Uploading…' : 'Upload logo'}
           <input type="file" accept="image/*" style={{ display: 'none' }} onChange={handleUpload('logo')} disabled={uploading === 'logo'} />
@@ -1091,7 +1215,7 @@ function ShowYourWork({ vendor, onVendorUpdate, vendorSlug, showToast, bump }) {
         <label style={{ ...formLabel, marginTop: 14 }}>Cover photo</label>
         <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
           {coverImage
-            ? <img src={coverImage} alt="" style={{ width: 120, height: 68, borderRadius: 10, objectFit: 'cover', border: '1px solid var(--color-border)' }} />
+            ? <img src={api.assetUrl(coverImage)} alt="" style={{ width: 120, height: 68, borderRadius: 10, objectFit: 'cover', border: '1px solid var(--color-border)' }} />
             : <div style={{ width: 120, height: 68, borderRadius: 10, background: 'var(--color-sage-light)' }} />}
           <label className="btn btn-secondary btn-sm" style={{ cursor: uploading ? 'wait' : 'pointer' }}>
             <Upload size={13} /> {uploading ? 'Uploading…' : 'Upload photo'}

@@ -5,24 +5,30 @@ import { CheckCircle, AlertCircle, Info, X } from 'lucide-react';
 export default function Notification() {
   const { toasts, removeToast } = useGarden();
 
-  if (toasts.length === 0) return null;
-
+  // The live region stays mounted even when empty — assistive tech only
+  // reliably announces insertions into a region that already exists.
   return (
-    <div style={{
-      position: 'fixed',
-      bottom: '30px',
-      right: '24px',
-      zIndex: 2000,
-      display: 'flex',
-      flexDirection: 'column',
-      gap: '10px',
-      maxWidth: '380px',
-      width: '100%',
-      pointerEvents: 'none'
-    }}>
+    <div
+      role="status"
+      aria-live="polite"
+      aria-atomic="false"
+      style={{
+        position: 'fixed',
+        bottom: '30px',
+        right: '24px',
+        zIndex: 2000,
+        display: 'flex',
+        flexDirection: 'column',
+        gap: '10px',
+        maxWidth: '380px',
+        width: '100%',
+        pointerEvents: 'none'
+      }}
+    >
       {toasts.map(toast => (
         <div
           key={toast.id}
+          className="niva-toast-card"
           style={{
             background: 'var(--bg-surface)',
             color: 'var(--color-charcoal)',
@@ -40,9 +46,11 @@ export default function Notification() {
         >
           <div style={{ marginTop: '2px' }}>
             {toast.type === 'error' ? (
-              <AlertCircle size={18} color="var(--color-terracotta)" />
+              <AlertCircle size={18} color="var(--color-terracotta)" aria-hidden="true" />
+            ) : toast.type === 'info' ? (
+              <Info size={18} color="var(--color-forest)" aria-hidden="true" />
             ) : (
-              <CheckCircle size={18} color="var(--color-forest)" />
+              <CheckCircle size={18} color="var(--color-forest)" aria-hidden="true" />
             )}
           </div>
 
@@ -79,16 +87,22 @@ export default function Notification() {
                 {toast.action.label}
               </button>
             )}
+          </div>            <button
+              onClick={() => removeToast(toast.id)}
+              aria-label="Dismiss notification"
+              style={{ color: 'var(--color-charcoal-light)', padding: 0, marginTop: '2px' }}
+            >
+              <X size={15} aria-hidden="true" />
+            </button>
           </div>
+        ))}
 
-          <button
-            onClick={() => removeToast(toast.id)}
-            style={{ color: 'var(--color-charcoal-light)', padding: 0, marginTop: '2px' }}
-          >
-            <X size={15} />
-          </button>
-        </div>
-      ))}
+      {/* Slide-in animation, suppressed for reduced-motion users. */}
+      <style>{`
+        @media (prefers-reduced-motion: reduce) {
+          .niva-toast-card { animation: none !important; }
+        }
+      `}</style>
     </div>
   );
 }

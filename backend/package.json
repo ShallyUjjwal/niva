@@ -9,24 +9,50 @@
     "start:external-db": "node src/index.js",
     "dev": "node --watch dev-db.mjs",
     "test:e2e": "bash e2e_test.sh",
+    "test:payments:isolated": "node test/run-payment-isolated.mjs",
+    "test:all": "node test/jwt-config.test.mjs && node test/mock-payment-provider.test.mjs && node test/demo-seed-guard.test.mjs && node test/auth-security.test.mjs && node test/token-revocation.test.mjs && node test/security-hardening.test.mjs && node test/admin-safety.test.mjs && node test/admin-audit.test.mjs && node test/archive-nearby.test.mjs && node test/checkout-integrity.test.mjs && node test/garden-service.test.mjs && node test/garden-history.test.mjs && node test/availability-mapping.test.mjs && node test/catalog-identity.test.mjs && node test/guest-api.test.mjs && node test/locations-api.test.mjs && node test/order-totals.test.mjs && node test/orders-api.test.mjs && node test/services-api.test.mjs && node test/tracking-api.test.mjs && node test/waitlist-api.test.mjs && node test/lend-api.test.mjs && node test/lend-socket.test.mjs && node test/image-privacy.test.mjs && node test/storage.test.mjs",
     "apply-schema": "node ../database/schema/apply-schema.mjs",
+    "db:migrate": "node ../database/migrations/runner.mjs apply",
+    "db:migrate:status": "node ../database/migrations/runner.mjs status",
+    "db:migrate:verify": "node ../database/migrations/runner.mjs verify",
+    "db:migrate:baseline": "node ../database/migrations/runner.mjs baseline",
+    "db:migrate:test": "node ../database/migrations/runner.test.mjs",
+    "db:backup": "node scripts/backup-db.mjs",
+    "db:backup:verify": "node scripts/backup-db.mjs --verify",
     "seed": "node ../database/seeds/seed.mjs",
     "seed:community": "node ../database/seeds/seed-community.mjs",
     "seed:seeds-pots": "node ../database/seeds/seed-seeds-pots.mjs",
-    "migrate:installers": "node ../database/migrations/migrate-installers.mjs"
+    "seed:more-plants": "node ../database/seeds/seed-more-plants.mjs",
+    "migrate:installers": "node ../database/migrations/migrate-installers.mjs",
+    "migrate:shop-categories": "node ../database/migrations/migrate-shop-categories.mjs",
+    "migrate:garden-generations": "node ../database/migrations/migrate-garden-generations.mjs",
+    "migrate:vendor-services": "node ../database/migrations/migrate-vendor-services.mjs",
+    "migrate:orders": "node ../database/migrations/migrate-orders.mjs",
+    "migrate:booking-events": "node ../database/migrations/migrate-booking-events.mjs",
+    "migrate:payment-state": "node ../database/migrations/migrate-payment-test-state.mjs",
+    "migrate:waitlist": "node ../database/migrations/migrate-waitlist.mjs",
+    "migrate:lend-borrow": "node ../database/migrations/migrate-lend-borrow.mjs"
   },
   "license": "ISC",
   "dependencies": {
-    "@embedded-postgres/windows-x64": "^18.4.0-beta.17",
-    "@google/genai": "^2.23.0",
+    "@aws-sdk/client-s3": "^3.1164.0",
     "@huggingface/inference": "^4.13.30",
     "bcryptjs": "^3.0.3",
     "cors": "^2.8.6",
     "dotenv": "^18.0.0",
-    "embedded-postgres": "^18.4.0-beta.17",
-    "express": "^5.2.1",
+    "express": "^5.3.0",
+    "express-rate-limit": "^8.7.1",
+    "helmet": "^8.3.0",
     "jsonwebtoken": "^9.0.3",
-    "multer": "^2.4.0",
-    "pg": "^8.23.0"
+    "multer": "^2.5.0",
+    "pg": "^8.23.0",
+    "socket.io": "^4.8.4"
+  },
+  "devDependencies": {
+    "socket.io-client": "^4.8.4"
+  },
+  "optionalDependencies": {
+    "@embedded-postgres/windows-x64": "^18.4.0-beta.17",
+    "embedded-postgres": "^18.4.0-beta.17"
   }
 }

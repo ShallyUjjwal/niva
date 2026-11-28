@@ -3,7 +3,6 @@ export const QUICK_DISCOVERY_CATEGORIES = [
     id: 'indoor',
     title: 'Indoor Plants',
     subtitle: 'Thriving in living rooms & bedrooms',
-    count: '34 varieties',
     image: 'https://images.unsplash.com/photo-1545241047-6083a3684587?auto=format&fit=crop&w=800&q=80',
     tag: 'Low Maintenance',
   },
@@ -11,7 +10,6 @@ export const QUICK_DISCOVERY_CATEGORIES = [
     id: 'balcony',
     title: 'Balcony Plants',
     subtitle: 'Sun-loving beauties for apartment balconies',
-    count: '42 varieties',
     image: 'https://images.unsplash.com/photo-1592150621744-aca64f48394a?auto=format&fit=crop&w=800&q=80',
     tag: 'Bestseller',
   },
@@ -19,7 +17,6 @@ export const QUICK_DISCOVERY_CATEGORIES = [
     id: 'flowering',
     title: 'Flowering Plants',
     subtitle: 'Hibiscus, Mogra, Bougainvillea & fragrant blooms',
-    count: '28 varieties',
     image: 'https://images.unsplash.com/photo-1508615039623-a25605d2b022?auto=format&fit=crop&w=800&q=80',
     tag: 'Fragrant',
   },
@@ -27,7 +24,6 @@ export const QUICK_DISCOVERY_CATEGORIES = [
     id: 'low-light',
     title: 'Low Light Plants',
     subtitle: 'Survives moody corners & North-facing flats',
-    count: '19 varieties',
     image: 'https://images.unsplash.com/photo-1614594975525-e45190c55d0b?auto=format&fit=crop&w=800&q=80',
     tag: 'Hard to Kill',
   },
@@ -35,7 +31,6 @@ export const QUICK_DISCOVERY_CATEGORIES = [
     id: 'pet-friendly',
     title: 'Pet Friendly',
     subtitle: '100% non-toxic for cats & dogs',
-    count: '22 varieties',
     image: 'https://images.unsplash.com/photo-1584589167171-541ce45f1eea?auto=format&fit=crop&w=800&q=80',
     tag: 'Safe',
   },
@@ -43,7 +38,6 @@ export const QUICK_DISCOVERY_CATEGORIES = [
     id: 'air-purifying',
     title: 'Air Purifying',
     subtitle: 'NASA recommended natural air filters for Delhi smog',
-    count: '26 varieties',
     image: 'https://images.unsplash.com/photo-1509423350716-97f9360b4e09?auto=format&fit=crop&w=800&q=80',
     tag: 'Clean Air',
   },
@@ -51,23 +45,13 @@ export const QUICK_DISCOVERY_CATEGORIES = [
     id: 'herbs-seeds',
     title: 'Herbs & Seeds',
     subtitle: 'Fresh Tulsi, Basil, Coriander & kitchen greens',
-    count: '38 seed packs',
     image: 'https://images.unsplash.com/photo-1598880940371-c756e015fea1?auto=format&fit=crop&w=800&q=80',
     tag: 'Grow Your Food',
-  },
-  {
-    id: 'rare',
-    title: 'Rare & Collector Plants',
-    subtitle: 'Variegated Monsteras, Philodendrons & Exotics',
-    count: '15 limited',
-    image: 'https://images.unsplash.com/photo-1617173944883-6ffbd35d584d?auto=format&fit=crop&w=800&q=80',
-    tag: 'Collector',
   },
   {
     id: 'beginner',
     title: 'Beginner Friendly',
     subtitle: 'Practically unkillable starter kits',
-    count: '30 varieties',
     image: 'https://images.unsplash.com/photo-1512496015851-a90fb38ba796?auto=format&fit=crop&w=800&q=80',
     tag: 'Zero Stress',
   },
@@ -128,7 +112,6 @@ export const SOCIETIES_MOCK = [
     events: 3, 
     distance: 'Within Society',
     coords: '28.5355° N, 77.3910° E',
-    satelliteNode: 'Noida Expressway Corridor (ISRO NavIC-3A)'
   },
   { 
     id: 'dlf-phase5', 
@@ -139,7 +122,6 @@ export const SOCIETIES_MOCK = [
     events: 5, 
     distance: '18 km away',
     coords: '28.4595° N, 77.0266° E',
-    satelliteNode: 'Golf Course Road Hub (GPS Lock)'
   },
   { 
     id: 'prestige-shantiniketan', 
@@ -150,7 +132,6 @@ export const SOCIETIES_MOCK = [
     events: 8, 
     distance: 'Bengaluru',
     coords: '12.9863° N, 77.7337° E',
-    satelliteNode: 'Whitefield Tech Satellite Zone'
   },
   { 
     id: 'lodha-park', 
@@ -161,7 +142,6 @@ export const SOCIETIES_MOCK = [
     events: 2, 
     distance: 'Mumbai',
     coords: '18.9986° N, 72.8258° E',
-    satelliteNode: 'Worli-Lower Parel Coastal Node'
   },
   { 
     id: 'gulshan-vivante', 
@@ -172,7 +152,6 @@ export const SOCIETIES_MOCK = [
     events: 2, 
     distance: '3.2 km away',
     coords: '28.5033° N, 77.4089° E',
-    satelliteNode: 'Aqua Line Satellite Metro Node'
   },
   { 
     id: 'gaur-city', 
@@ -183,18 +162,7 @@ export const SOCIETIES_MOCK = [
     events: 4, 
     distance: '9.4 km away',
     coords: '28.5982° N, 77.4339° E',
-    satelliteNode: 'Greater Noida West Satellite Hub'
   },
-];
-
-export const SATELLITE_HUBS_MOCK = [
-  { id: 'sat-noida-exp', name: 'Noida Expressway & Sector 93A', lat: 28.5355, lng: 77.3910, range: '4.2 km radius', satellites: '11 Satellites Lock' },
-  { id: 'sat-gr-noida', name: 'Greater Noida West (Noida Ext.)', lat: 28.5982, lng: 77.4339, range: '6.0 km radius', satellites: '9 Satellites Lock' },
-  { id: 'sat-gurugram-cyber', name: 'Gurugram Cyber City & Golf Course', lat: 28.4595, lng: 77.0266, range: '5.5 km radius', satellites: '12 Satellites Lock' },
-  { id: 'sat-dwarka-exp', name: 'Dwarka Expressway Corridor', lat: 28.5121, lng: 77.0012, range: '7.1 km radius', satellites: '8 Satellites Lock' },
-  { id: 'sat-indirapuram', name: 'Indirapuram & Vaishali (Ghaziabad)', lat: 28.6432, lng: 77.3712, range: '4.8 km radius', satellites: '10 Satellites Lock' },
-  { id: 'sat-whitefield', name: 'Whitefield & Sarjapur (Bengaluru)', lat: 12.9863, lng: 77.7337, range: '8.0 km radius', satellites: '14 Satellites Lock' },
-  { id: 'sat-powai-thane', name: 'Powai, Hiranandani & Thane Central', lat: 19.1176, lng: 72.9060, range: '6.5 km radius', satellites: '10 Satellites Lock' },
 ];
 
 export const CITIES_MOCK = [

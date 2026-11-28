@@ -3,7 +3,7 @@
 export const VENDOR_PAGES = new Set([
   'login', 'register', 'dashboard', 'products', 'orders',
   'enquiries', 'reviews', 'analytics', 'store', 'settings', 'installers',
-  'show-your-work',
+  'services', 'show-your-work', 'earnings',
 ]);
 
 // Canonical hash for a vendor page (used when navigating from the sidebar).
@@ -14,7 +14,7 @@ export function vendorPageHash(page) {
 // Which admin pages are addressable via #/admin/<page>.
 export const ADMIN_PAGES = new Set([
   'overview', 'vendors', 'users', 'orders', 'listings', 'categories',
-  'community', 'payments', 'settings', 'login',
+  'community', 'payments', 'settlements', 'settings', 'login',
 ]);
 
 // Canonical hash for an admin page.

@@ -56,7 +56,18 @@ export function createGardenGeneration({ imageFile, answers, onStage, signal }) 
       clearInterval(stageTimer);
       const body = xhr.response || {};
       if (xhr.status >= 200 && xhr.status < 300 && body.url) {
-        resolve({ url: body.url, provider: body.provider, model: body.model });
+        // id is the saved history row; inputImageUrl lets the client retry that
+        // save if the server's write failed.
+        resolve({
+          url: body.url,
+          // Private, short-lived render/download link for the generated design.
+          // `url` is the stored path and is no longer publicly served.
+          imageUrl: body.imageUrl || null,
+          inputImageUrl: body.inputImageUrl,
+          provider: body.provider,
+          model: body.model,
+          id: body.id ?? null,
+        });
         return;
       }
       if (body.error === 'AI_NOT_CONFIGURED') {
@@ -67,11 +78,15 @@ export function createGardenGeneration({ imageFile, answers, onStage, signal }) 
         reject(Object.assign(new Error(body.message), { code: 'AI_QUOTA_EXHAUSTED' }));
         return;
       }
+      if (body.status === 'generation_failed') {
+        reject(Object.assign(new Error(body.message || 'Garden generation failed. Please try again.'), { code: 'GENERATION_FAILED' }));
+        return;
+      }
       if (xhr.status === 401) {
         reject(new Error('Please log in to generate your garden design.'));
         return;
       }
-      reject(new Error(body.error || `Generation failed (${xhr.status}).`));
+      reject(new Error(body.message || body.error || `Generation failed (${xhr.status}).`));
     };
     xhr.onerror = () => {
       clearInterval(stageTimer);

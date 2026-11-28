@@ -1,10 +1,33 @@
-import React from 'react';
+import React, { useState, useEffect } from 'react';
 import { useGarden } from '../../context/GardenContext';
 import { PLANT_EXCHANGE_LISTINGS } from '../../data/mockData';
 import { Users, Building, Sparkles, ArrowRight, MapPin, Tag } from 'lucide-react';
+import { assetUrl, API_BASE } from '../../lib/api';
 
 export default function SocietyTeaser() {
-  const { setActiveTab, currentSociety, setIsLocationModalOpen } = useGarden();
+  const { setActiveTab, currentSociety, currentCity, setIsLocationModalOpen } = useGarden();
+
+  // Real store count near the selected society — from the existing
+  // nearby_vendors endpoint. Shown as "—" while unknown/failed rather
+  // than any fabricated member/post/event statistics (Phase 3). The result
+  // is keyed by coordinate so a stale society's count can never display.
+  const [nearbyData, setNearbyData] = useState(null); // { key, count }
+  const societyKey = (currentSociety?.latitude != null && currentSociety?.longitude != null)
+    ? `${currentSociety.latitude},${currentSociety.longitude}`
+    : null;
+  const nearbyCount = (nearbyData && nearbyData.key === societyKey) ? nearbyData.count : null;
+  useEffect(() => {
+    if (!societyKey) return undefined;
+    let cancelled = false;
+    const [lat, lng] = societyKey.split(',');
+    const qs = new URLSearchParams({ lat, lng, radiusKm: '10' });
+    if (currentSociety?.dbId) qs.set('societyId', currentSociety.dbId);
+    fetch(`${API_BASE}/api/vendors?${qs}`)
+      .then((r) => (r.ok ? r.json() : Promise.reject(new Error(String(r.status)))))
+      .then((rows) => { if (!cancelled) setNearbyData({ key: societyKey, count: rows.length }); })
+      .catch(() => { /* unknown — the UI shows "—" instead of inventing a number */ });
+    return () => { cancelled = true; };
+  }, [societyKey]);
 
   return (
     <section style={{ padding: '40px 0 52px 0', background: 'var(--bg-surface-subtle)' }}>
@@ -76,7 +99,7 @@ export default function SocietyTeaser() {
             <div>
               <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '14px' }}>
                 <span className="badge badge-sage">Active Society Hub</span>
-                <span style={{ fontSize: '0.74rem', color: '#A9B89F' }}>Noida Sector 93A</span>
+                <span style={{ fontSize: '0.74rem', color: '#A9B89F' }}>{currentSociety?.city || currentCity?.name}</span>
               </div>
 
               <h3 style={{ fontFamily: 'var(--font-serif)', fontSize: '1.8rem', lineHeight: '1.2', color: '#F6F2E9', marginBottom: '8px' }}>
@@ -87,10 +110,10 @@ export default function SocietyTeaser() {
               </p>
             </div>
 
-            {/* Stats Row */}
+            {/* Stats Row — real, location-derived facts only */}
             <div style={{
               display: 'grid',
-              gridTemplateColumns: '1fr 1fr 1fr',
+              gridTemplateColumns: '1fr 1fr',
               gap: '12px',
               background: 'rgba(255, 255, 255, 0.08)',
               borderRadius: 'var(--radius-md)',
@@ -99,16 +122,14 @@ export default function SocietyTeaser() {
               textAlign: 'center'
             }}>
               <div>
-                <div style={{ fontSize: '1.25rem', fontWeight: '800', color: '#F6F2E9' }}>{currentSociety.members}</div>
-                <div style={{ fontSize: '0.68rem', color: '#A9B89F', textTransform: 'uppercase' }}>Growers</div>
+                <div style={{ fontSize: '1.15rem', fontWeight: '800', color: '#F6F2E9' }}>{currentSociety?.city || '—'}</div>
+                <div style={{ fontSize: '0.68rem', color: '#A9B89F', textTransform: 'uppercase' }}>Your City</div>
               </div>
               <div>
-                <div style={{ fontSize: '1.25rem', fontWeight: '800', color: '#F6F2E9' }}>{currentSociety.posts}</div>
-                <div style={{ fontSize: '0.68rem', color: '#A9B89F', textTransform: 'uppercase' }}>Photos</div>
-              </div>
-              <div>
-                <div style={{ fontSize: '1.25rem', fontWeight: '800', color: '#D4A373' }}>{currentSociety.events}</div>
-                <div style={{ fontSize: '0.68rem', color: '#A9B89F', textTransform: 'uppercase' }}>Events</div>
+                <div style={{ fontSize: '1.15rem', fontWeight: '800', color: '#D4A373' }}>
+                  {nearbyCount == null ? '—' : nearbyCount}
+                </div>
+                <div style={{ fontSize: '0.68rem', color: '#A9B89F', textTransform: 'uppercase' }}>Stores within 10 km</div>
               </div>
             </div>
 
@@ -162,7 +183,7 @@ export default function SocietyTeaser() {
                     onMouseLeave={(e) => e.currentTarget.style.borderColor = 'var(--color-border)'}
                   >
                     <img
-                      src={item.image}
+                      src={assetUrl(item.image)}
                       alt={item.title}
                       style={{ width: '64px', height: '64px', borderRadius: 'var(--radius-sm)', objectFit: 'cover', flexShrink: 0 }}
                     />

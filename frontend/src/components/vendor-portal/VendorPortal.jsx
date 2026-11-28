@@ -146,19 +146,57 @@ function RegisterForm({ onSuccess, onSwitch }) {
     description: '', tagline: '', openingHours: '',
   });
   const [error, setError] = useState('');
+  // Duplicate-value failures are shown beside the field that caused them.
+  const [fieldErrors, setFieldErrors] = useState({});
   const [busy, setBusy] = useState(false);
+  // §4: services the new vendor provides (multi-select; only these go public).
+  const SERVICE_OPTIONS = [
+    ['plant_care_visit', '🌿 Plant Care'], ['repotting_refresh', '🪴 Repotting'],
+    ['pruning_grooming', '✂️ Pruning'], ['pest_control', '🐞 Pest Control'],
+    ['balcony_setup', '🌱 Balcony Setup'], ['terrace_setup', '🏡 Terrace Setup'],
+    ['garden_maintenance', '🧑‍🌾 Garden Maintenance'], ['plant_consultation', '💬 Plant Consultation'],
+    ['pot_installation', '🪟 Pot Installation'], ['holiday_plant_care', '✈️ Holiday Plant Care'],
+  ];
+  const [selectedServices, setSelectedServices] = useState([]);
+  const toggleService = (key) => setSelectedServices((prev) => (
+    prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key]
+  ));
 
-  const update = (key) => (e) => setForm(f => ({ ...f, [key]: e.target.value }));
+  const update = (key) => (e) => {
+    const value = e.target.value;
+    setForm(f => ({ ...f, [key]: value }));
+    // Correcting one field clears only that field's error; everything the
+    // vendor already typed stays in the form.
+    setFieldErrors(prev => {
+      if (!prev[key]) return prev;
+      const next = { ...prev };
+      delete next[key];
+      return next;
+    });
+    setError('');
+  };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
     setError('');
     setBusy(true);
     try {
-      const result = await registerVendor(form);
+      const result = await registerVendor({ ...form, services: selectedServices });
       // registerVendor resolves with { success:false, error } instead of throwing.
       if (!result || result.success === false) {
-        setError(result?.error || 'Could not create your vendor account.');
+        const message = result?.error || '';
+        const field = duplicateField(message, result?.field);
+        // Only uniqueness failures belong beside a field. Validation and
+        // server failures stay in the general alert.
+        const isDuplicate = /already (exists|in use|registered|associated)/i.test(message);
+        if (field && isDuplicate && FIELD_ERROR_MESSAGES[field]) {
+          setFieldErrors({ [field]: FIELD_ERROR_MESSAGES[field] });
+          setError('');
+        } else if (!message || /internal server error/i.test(message) || result?.status >= 500) {
+          setError('We couldn’t create your store right now. Please try again in a moment.');
+        } else {
+          setError(message);
+        }
         return;
       }
       // Unwrap { success, vendor } — consumers expect the vendor object itself.
@@ -172,30 +210,78 @@ function RegisterForm({ onSuccess, onSwitch }) {
 
   return (
     <form onSubmit={handleSubmit}>
-      <label style={labelStyle}>Store name</label>
-      <input style={inputStyle} value={form.businessName} onChange={update('businessName')} placeholder="e.g. Sunrise Nursery" required />
+      <label style={labelStyle} htmlFor="vendor-business-name">Store name</label>
+      <input
+        id="vendor-business-name"
+        style={{ ...inputStyle, ...(fieldErrors.businessName ? errorInputStyle : null) }}
+        value={form.businessName}
+        onChange={update('businessName')}
+        placeholder="e.g. Sunrise Nursery"
+        aria-invalid={!!fieldErrors.businessName}
+        aria-describedby={fieldErrors.businessName ? 'vendor-business-name-error' : undefined}
+        required
+      />
+      {fieldErrors.businessName && (
+        <FieldError id="vendor-business-name-error" message={fieldErrors.businessName} />
+      )}
 
       <div style={{ marginTop: 12 }}>
         <label style={labelStyle}>Owner name</label>
         <input style={inputStyle} value={form.ownerName} onChange={update('ownerName')} placeholder="Your full name" required />
       </div>
 
-      <div style={{ marginTop: 12, display: 'flex', gap: 10 }}>
-        <div style={{ flex: 1 }}>
-          <label style={labelStyle}>Email</label>
-          <input style={inputStyle} type="email" value={form.email} onChange={update('email')} placeholder="you@yourstore.com" required />
+      <div style={{ marginTop: 12, display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+        <div style={{ flex: '1 1 200px', minWidth: 0 }}>
+          <label style={labelStyle} htmlFor="vendor-email">Email</label>
+          <input
+            id="vendor-email"
+            style={{ ...inputStyle, ...(fieldErrors.email ? errorInputStyle : null) }}
+            type="email"
+            value={form.email}
+            onChange={update('email')}
+            placeholder="you@yourstore.com"
+            aria-invalid={!!fieldErrors.email}
+            aria-describedby={fieldErrors.email ? 'vendor-email-error' : undefined}
+            required
+          />
+          {fieldErrors.email && (
+            <FieldError id="vendor-email-error" message={fieldErrors.email} onLogin={onSwitch} />
+          )}
         </div>
-        <div style={{ flex: 1 }}>
-          <label style={labelStyle}>Password</label>
-          <input style={inputStyle} type="password" value={form.password} onChange={update('password')} placeholder="Create a password" required minLength={8} />
+        <div style={{ flex: '1 1 160px', minWidth: 0 }}>
+          <label style={labelStyle} htmlFor="vendor-password">Password</label>
+          <input id="vendor-password" style={inputStyle} type="password" value={form.password} onChange={update('password')} placeholder="Create a password" required minLength={8} />
         </div>
-        <div style={{ width: 140 }}>
-          <label style={labelStyle}>Phone</label>
-          <input style={inputStyle} value={form.phone} onChange={update('phone')} placeholder="+91 90000 00000" required />
+        <div style={{ flex: '1 1 150px', minWidth: 0 }}>
+          <label style={labelStyle} htmlFor="vendor-phone">Phone</label>
+          <input
+            id="vendor-phone"
+            style={{ ...inputStyle, ...(fieldErrors.phone ? errorInputStyle : null) }}
+            value={form.phone}
+            onChange={update('phone')}
+            placeholder="+91 90000 00000"
+            aria-invalid={!!fieldErrors.phone}
+            aria-describedby={fieldErrors.phone ? 'vendor-phone-error' : undefined}
+            required
+          />
+          {fieldErrors.phone && (
+            <FieldError id="vendor-phone-error" message={fieldErrors.phone} onLogin={onSwitch} />
+          )}
         </div>
-        <div style={{ width: 140 }}>
-          <label style={labelStyle}>WhatsApp</label>
-          <input style={inputStyle} value={form.whatsapp} onChange={update('whatsapp')} placeholder="Same as phone" />
+        <div style={{ flex: '1 1 150px', minWidth: 0 }}>
+          <label style={labelStyle} htmlFor="vendor-whatsapp">WhatsApp</label>
+          <input
+            id="vendor-whatsapp"
+            style={{ ...inputStyle, ...(fieldErrors.whatsapp ? errorInputStyle : null) }}
+            value={form.whatsapp}
+            onChange={update('whatsapp')}
+            placeholder="Same as phone"
+            aria-invalid={!!fieldErrors.whatsapp}
+            aria-describedby={fieldErrors.whatsapp ? 'vendor-whatsapp-error' : undefined}
+          />
+          {fieldErrors.whatsapp && (
+            <FieldError id="vendor-whatsapp-error" message={fieldErrors.whatsapp} />
+          )}
         </div>
       </div>
 
@@ -232,6 +318,32 @@ function RegisterForm({ onSuccess, onSwitch }) {
         {busy ? 'Creating store…' : 'Create my store'}
       </button>
 
+      <div style={{ marginTop: 12 }}>
+        <label style={labelStyle}>What services do you provide? (optional)</label>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 7 }}>
+          {SERVICE_OPTIONS.map(([key, label]) => {
+            const on = selectedServices.includes(key);
+            return (
+              <button
+                key={key} type="button" onClick={() => toggleService(key)}
+                style={{
+                  cursor: 'pointer', fontSize: '0.76rem', fontWeight: 700,
+                  padding: '6px 12px', borderRadius: 999,
+                  border: on ? '2px solid var(--color-forest)' : '1px solid var(--color-border)',
+                  background: on ? 'rgba(24,58,42,0.08)' : '#fff',
+                  color: 'var(--color-forest)',
+                }}
+              >
+                {label}
+              </button>
+            );
+          })}
+        </div>
+        <p style={{ fontSize: '0.7rem', color: 'var(--color-charcoal-muted)', margin: '6px 0 0' }}>
+          Selected services appear on your storefront with starter pricing you can edit in the dashboard.
+        </p>
+      </div>
+
       <div style={{ marginTop: 14, textAlign: 'center', fontSize: '0.8rem' }}>
         <button type="button" onClick={onSwitch} style={linkBtnStyle}>
           Already have a store? Log in
@@ -245,6 +357,7 @@ function RegisterForm({ onSuccess, onSwitch }) {
 const SECTION_MAP = {
   dashboard: 'overview',
   products: 'plants',
+  services: 'services',
   orders: 'orders',
   enquiries: 'enquiries',
   reviews: 'reviews',
@@ -342,3 +455,56 @@ const labelStyle = {
 const linkBtnStyle = {
   background: 'none', border: 'none', color: 'var(--color-forest)', fontWeight: 700, cursor: 'pointer', padding: 0, fontSize: '0.8rem',
 };
+
+// ---------------------------------------------------------------------------
+// Vendor registration — duplicate-value feedback
+//
+// Only users.email and users.phone are unique in the schema. Store name,
+// WhatsApp and owner name are deliberately NOT unique (several nurseries can
+// share an owner name, and a store name is disambiguated by its unique slug),
+// so no registration is rejected for those. These messages are used only when
+// the backend reports an actual uniqueness conflict.
+// ---------------------------------------------------------------------------
+const FIELD_ERROR_MESSAGES = {
+  email: 'An account with this email address already exists. Please log in or use another email.',
+  phone: 'An account with this phone number already exists. Please use another number or log in.',
+  whatsapp: 'This WhatsApp number is already associated with an account. Please check the number.',
+  businessName: 'A store with this name already exists. Please choose another store name.',
+};
+
+// The API names the field when it maps a constraint; the message fallback
+// keeps older/other responses readable without exposing SQL detail.
+function duplicateField(message, explicit) {
+  if (explicit) return explicit;
+  const m = String(message || '').toLowerCase();
+  if (m.includes('email')) return 'email';
+  if (m.includes('whatsapp')) return 'whatsapp';
+  if (m.includes('phone')) return 'phone';
+  if (m.includes('store name') || m.includes('business name')) return 'businessName';
+  return null;
+}
+
+const errorInputStyle = {
+  borderColor: '#C62828',
+  background: '#FFF8F7',
+  boxShadow: '0 0 0 3px rgba(198, 40, 40, 0.10)',
+};
+
+function FieldError({ id, message, onLogin }) {
+  return (
+    <div id={id} role="alert" style={{ marginTop: 6 }}>
+      <span style={{ color: '#C62828', fontSize: '0.78rem', lineHeight: 1.45, display: 'block' }}>
+        {message}
+      </span>
+      {onLogin && (
+        <button
+          type="button"
+          onClick={onLogin}
+          style={{ ...linkBtnStyle, marginTop: 4, fontSize: '0.76rem', textDecoration: 'underline' }}
+        >
+          Already have an account? Log in
+        </button>
+      )}
+    </div>
+  );
+}

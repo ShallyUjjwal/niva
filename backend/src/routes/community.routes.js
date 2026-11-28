@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { pool } from '../db.js';
 import { ah, requireAuth, optionalAuth } from '../middleware/auth.js';
+import { communityLimiter } from '../middleware/rateLimit.js';
 
 // Community feed: user posts with likes + simple JSONB comments (v1).
 // Visible to everyone; writing requires auth; moderation is admin-only
@@ -14,7 +15,7 @@ const CARD = `
   u.id as "userId", coalesce(u.full_name, u.email) as "authorName",
   case when u.full_name is not null
        then lower(regexp_replace(u.full_name, '\\s+', '', 'g'))
-       else split_part(u.email, '@', 1) end as "authorHandle"
+       else 'member' end as "authorHandle"
 `;
 
 function withViewer(rows, viewerId) {
@@ -30,23 +31,24 @@ function withViewer(rows, viewerId) {
 // optionalAuth attaches the viewer (if logged in) so isLiked/like states
 // reflect the calling user instead of always rendering anonymous.
 router.get('/', optionalAuth, ah(async (req, res) => {
-  const limit = Math.min(Number(req.query.limit) || 30, 60);
-  const kind = req.query.kind;
+  const parsed = parseInt(req.query.limit, 10);
+  const limit = Number.isFinite(parsed) ? Math.min(Math.max(parsed, 1), 60) : 30;
+  const kind = typeof req.query.kind === 'string' ? req.query.kind : null;
   const where = ["p.moderation_status = 'visible'"];
-  const params = [];
+  const params = [limit];
   if (kind) { params.push(kind); where.push(`p.kind = $${params.length}`); }
   const { rows } = await pool.query(
     `select ${CARD}, p.liked_by from community_posts p join users u on u.id = p.user_id
      ${where.length ? `where ${where.join(' and ')}` : ''}
-     order by p.created_at desc limit ${limit}`,
+     order by p.created_at desc limit $1`,
     params
   );
   res.json(withViewer(rows, req.user?.sub || null));
 }));
 
 // POST /api/community — create a post (auth required)
-router.post('/', requireAuth, ah(async (req, res) => {
-  const { kind, caption, imageUrl, plantTags } = req.body;
+router.post('/', requireAuth, communityLimiter, ah(async (req, res) => {
+  const { kind, caption, imageUrl, plantTags } = req.body || {};
   if (!caption || !String(caption).trim()) {
     return res.status(400).json({ error: 'A caption is required.' });
   }
@@ -66,8 +68,11 @@ router.post('/', requireAuth, ah(async (req, res) => {
 }));
 
 // POST /api/community/:id/like — toggle the viewer's like (auth required)
-router.post('/:id/like', requireAuth, ah(async (req, res) => {
-  const { rows: found } = await pool.query('select liked_by from community_posts where id = $1::uuid', [req.params.id]);
+router.post('/:id/like', requireAuth, communityLimiter, ah(async (req, res) => {
+  const { rows: found } = await pool.query(
+    "select liked_by from community_posts where id = $1::uuid and moderation_status = 'visible'",
+    [req.params.id],
+  );
   if (!found[0]) return res.status(404).json({ error: 'Post not found.' });
   const liked = (found[0].liked_by || []).includes(req.user.sub);
   const { rows } = await pool.query(
@@ -80,10 +85,13 @@ router.post('/:id/like', requireAuth, ah(async (req, res) => {
 }));
 
 // POST /api/community/:id/comments — add a comment (auth required)
-router.post('/:id/comments', requireAuth, ah(async (req, res) => {
-  const text = String(req.body.text || '').trim();
+router.post('/:id/comments', requireAuth, communityLimiter, ah(async (req, res) => {
+  const text = String(req.body?.text ?? '').trim();
   if (!text) return res.status(400).json({ error: 'Comment text is required.' });
-  const { rows: found } = await pool.query('select id from community_posts where id = $1::uuid', [req.params.id]);
+  const { rows: found } = await pool.query(
+    "select id from community_posts where id = $1::uuid and moderation_status = 'visible'",
+    [req.params.id],
+  );
   if (!found[0]) return res.status(404).json({ error: 'Post not found.' });
   const { rows: me } = await pool.query('select coalesce(full_name, split_part(email, \'@\', 1)) as name from users where id = $1::uuid', [req.user.sub]);
   const comment = {

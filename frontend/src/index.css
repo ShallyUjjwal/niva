@@ -87,6 +87,18 @@ html {
   -webkit-text-size-adjust: 100%;
 }
 
+/* Responsive grids: `fr` units alone can't shrink a track below its content's
+   min-content size, because grid items default to min-width:auto. A wide image
+   or unbreakable word can therefore inflate the column past its container;
+   overflow:hidden then clips the excess (and, being clipped, no scrollbar
+   reveals the lost content). min-width:0 lets the track honour the container
+   width at narrow viewports. */
+.inspo-teaser-grid > *,
+.society-teaser-grid > *,
+.checkout-modal-grid > * {
+  min-width: 0;
+}
+
 body {
   font-family: var(--font-sans);
   background-color: var(--bg-primary);
@@ -95,6 +107,11 @@ body {
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   overflow-x: hidden;
+  /* Long unbreakable tokens (emails, order ids, slugs, society names) have no
+     wrap opportunity and used to push their container wider than the page —
+     on the admin tables they were clipped by the overflow-x above rather than
+     wrapping. This only affects words that would otherwise overflow. */
+  overflow-wrap: break-word;
 }
 
 img {
@@ -188,6 +205,92 @@ a {
 }
 .pdp-recs::-webkit-scrollbar { display: none; }
 .pdp-recs > * { scroll-snap-align: start; }
+
+/* Vendor storefront unified reviews (§13): light crossfade on category switch.
+   opacity/transform only — no layout animation; disabled for reduced motion. */
+@keyframes nivaReviewFade {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-vendor-reviews] [style*="nivaReviewFade"] { animation: none !important; }
+}
+
+/* Vendor storefront carousels (§3–§12 of the vendor-catalog spec):
+   track-only horizontal scroll, hidden scrollbar, drag affordance. */
+.vendor-carousel-track { -webkit-overflow-scrolling: touch; }
+.vendor-carousel-track::-webkit-scrollbar { display: none; }
+.vendor-carousel-track:focus-visible {
+  outline: 2px solid var(--color-forest);
+  outline-offset: 3px;
+  border-radius: var(--radius-md);
+}
+@media (prefers-reduced-motion: reduce) {
+  .vendor-carousel-track { scroll-behavior: auto; }
+}
+
+/* Hold-to-slide edge rails: quiet vertical hairlines that live OUTSIDE the
+   card row (grid columns), so they can never cover images, badges, titles or
+   prices. They brighten on hover/focus and show a soft pressed state while
+   held. Disabled state hides the arm entirely at scroll boundaries. */
+.vendor-hold-rail {
+  width: 100%;
+  align-self: stretch;
+  border: none;
+  border-radius: 999px;
+  background:
+    linear-gradient(to right, rgba(24, 58, 42, 0.08), rgba(24, 58, 42, 0.02));
+  color: rgba(24, 58, 42, 0.55);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  opacity: 0.55;                      /* visually quiet by default */
+  transition: opacity 0.18s ease, background 0.18s ease, color 0.18s ease;
+  touch-action: none;                 /* the rail owns its pointer gestures */
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+.vendor-hold-rail:hover,
+.vendor-hold-rail:focus-visible {    /* stronger emphasis on hover/focus */
+  opacity: 1;
+  background:
+    linear-gradient(to right, rgba(24, 58, 42, 0.16), rgba(24, 58, 42, 0.05));
+  color: var(--color-forest);
+}
+.vendor-hold-rail:focus-visible {
+  outline: 2px solid var(--color-forest);
+  outline-offset: 2px;
+}
+[data-vendor-carousel] .vendor-hold-rail[data-active] {
+  opacity: 1;
+  color: var(--color-forest);
+  background:
+    linear-gradient(to right, rgba(24, 58, 42, 0.2), rgba(24, 58, 42, 0.06));
+}
+/* Right rail mirrors the gradient so both arms lean inward */
+.vendor-hold-rail:last-child {
+  background:
+    linear-gradient(to left, rgba(24, 58, 42, 0.08), rgba(24, 58, 42, 0.02));
+}
+.vendor-hold-rail:last-child:hover,
+.vendor-hold-rail:last-child:focus-visible,
+[data-vendor-carousel] .vendor-hold-rail:last-child[data-active] {
+  background:
+    linear-gradient(to left, rgba(24, 58, 42, 0.16), rgba(24, 58, 42, 0.05));
+}
+.vendor-hold-rail:disabled {
+  /* boundary reached: hide the arm quietly rather than a dead grey button */
+  cursor: default;
+  opacity: 0;
+  pointer-events: none;
+}
+/* Touch devices: rails are a secondary affordance; keep them reachable but
+   smaller so the natural swipe remains the primary gesture. */
+@media (pointer: coarse) {
+  .vendor-hold-rail { width: 20px; opacity: 0.7; }
+}
 @media (max-width: 900px) {
   .pdp-main { grid-template-columns: 1fr; gap: 28px; }
   .pdp-sticky { position: static; }
@@ -380,6 +483,17 @@ a {
   flex-wrap: wrap;
 }
 
+/* Section-header children are flex items, so they default to a min-width of
+   their min-content size — a pair of long buttons or a long unbreakable word
+   then wedges the header wider than the page. Allowing them to shrink, and to
+   wrap when they are themselves button rows, keeps every section header
+   inside its container instead of forcing horizontal scroll on a phone. */
+.section-header > * {
+  min-width: 0;
+  flex-wrap: wrap;
+  max-width: 100%;
+}
+
 .section-title {
   font-family: var(--font-serif);
   font-size: 2.25rem;
@@ -422,10 +536,16 @@ a {
   backdrop-filter: blur(6px);
   z-index: 1000;
   display: flex;
-  align-items: center;
   justify-content: center;
   padding: 20px;
   animation: fadeIn 200ms ease forwards;
+}
+
+/* Sign-in can be requested from inside another modal (e.g. the booking
+   confirm step). Both overlays use z-index 1000, so DOM order would otherwise
+   leave the auth modal behind the one that opened it. */
+.modal-overlay.niva-auth-overlay {
+  z-index: 1100;
 }
 
 .modal-content {
@@ -433,12 +553,672 @@ a {
   border-radius: var(--radius-xl);
   max-width: 680px;
   width: 100%;
+  /* Auto-margin centering: unlike flex align-items:center, margins collapse
+     to 0 when the modal is taller than the viewport, so the overflowing top
+     of the modal stays reachable by scrolling. */
+  margin: auto;
   max-height: 90vh;
+  /* dvh = dynamic viewport height: accounts for mobile browser chrome
+     (URL bar), whose space 100vh wrongly includes. */
+  max-height: min(90vh, calc(100dvh - 40px));
   overflow-y: auto;
   box-shadow: var(--shadow-xl);
   border: 1px solid var(--color-border);
   animation: scaleUp 260ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
   position: relative;
+}
+
+/* =============================================================
+   CARE SUBSCRIPTION — My Garden billing plans
+   ============================================================= */
+.niva-sub-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 20px;
+  align-items: stretch;
+}
+
+.niva-sub-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  padding: 28px 24px 22px;
+  background: var(--bg-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  transition: border-color var(--transition-fast), box-shadow var(--transition-fast);
+}
+
+.niva-sub-card:hover {
+  border-color: var(--color-border-hover);
+  box-shadow: var(--shadow-md);
+}
+
+/* Recommended plan — soft sage wash + forest border, no ribbon */
+.niva-sub-popular {
+  background: linear-gradient(180deg, #EDF2E9 0%, var(--bg-surface) 34%);
+  border: 1.5px solid var(--color-forest);
+  box-shadow: var(--shadow-sm);
+}
+
+/* Customer's current plan — quiet outline + brand meaning, no loud fill */
+.niva-sub-active {
+  border-color: var(--color-forest);
+  box-shadow: inset 0 0 0 1px var(--color-forest);
+}
+
+.niva-sub-badge {
+  align-self: flex-start;
+  background: var(--color-forest);
+  color: #F5F6F1;
+  font-size: 0.66rem;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  padding: 4px 10px;
+  border-radius: var(--radius-full);
+  margin-bottom: 4px;
+}
+
+.niva-sub-name {
+  margin: 6px 0 2px;
+  font-family: var(--font-serif);
+  font-size: 1.35rem;
+  font-weight: 700;
+  color: var(--color-forest);
+  line-height: 1.2;
+}
+
+.niva-sub-desc {
+  margin: 0 0 14px;
+  font-size: 0.8rem;
+  line-height: 1.45;
+  color: var(--color-charcoal-muted);
+}
+
+.niva-sub-price {
+  display: flex;
+  align-items: baseline;
+  gap: 5px;
+  padding: 12px 0 16px;
+  border-top: 1px solid var(--color-border);
+}
+
+.niva-sub-amount {
+  font-size: 2rem;
+  font-weight: 800;
+  color: var(--color-forest);
+  line-height: 1;
+}
+
+.niva-sub-period {
+  font-size: 0.82rem;
+  color: var(--color-charcoal-muted);
+}
+
+.niva-sub-benefits {
+  list-style: none;
+  margin: 0 0 20px;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.niva-sub-benefits li {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 0.83rem;
+  line-height: 1.45;
+  color: var(--color-charcoal);
+}
+
+.niva-sub-check {
+  flex-shrink: 0;
+  margin-top: 3px;
+  color: var(--color-forest);
+}
+
+.niva-sub-cta {
+  height: 42px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius-full);
+  font-weight: 700;
+  font-size: 0.9rem;
+  cursor: pointer;
+  transition: background var(--transition-fast), color var(--transition-fast), opacity var(--transition-fast);
+}
+
+.niva-sub-cta:disabled {
+  cursor: default;
+  background: var(--color-forest-pale);
+  color: var(--color-forest);
+  font-weight: 700;
+}
+
+.niva-sub-note {
+  margin: 0;
+  font-size: 0.72rem;
+  line-height: 1.4;
+  color: var(--color-charcoal-light);
+  text-align: center;
+}
+
+.niva-sub-footnote {
+  margin: 22px 0 0;
+  text-align: center;
+  font-size: 0.78rem;
+  color: var(--color-charcoal-light);
+}
+
+@media (max-width: 1024px) {
+  .niva-sub-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .niva-sub-grid .niva-sub-card:last-child {
+    grid-column: 1 / -1;
+  }
+}
+
+@media (max-width: 640px) {
+  .niva-sub-grid {
+    grid-template-columns: 1fr;
+  }
+  .niva-sub-grid .niva-sub-card:last-child {
+    grid-column: auto;
+  }
+  .niva-sub-card {
+    padding: 24px 20px 18px;
+  }
+}
+
+/* Auth modal inputs — shared by Log in / Join NIVA forms */
+.niva-auth-input {
+  width: 100%;
+  padding: 12px 14px 12px 36px;
+  border-radius: 10px;
+  border: 1px solid var(--color-border);
+  font-size: 15px;
+  background: var(--bg-surface-subtle);
+  color: var(--color-charcoal);
+  outline: none;
+  transition: var(--transition-fast);
+  box-sizing: border-box;
+}
+.niva-auth-input:hover {
+  border-color: var(--color-border-hover);
+}
+.niva-auth-input:focus {
+  border-color: var(--color-forest);
+  background: var(--bg-surface);
+  box-shadow: 0 0 0 3px rgba(24, 58, 42, 0.10);
+}
+.niva-auth-input::placeholder {
+  color: var(--color-charcoal-subtle);
+}
+
+/* =============================================================
+   AUTH MODAL — Join NIVA / Log in
+   Designed to fit the viewport WITHOUT internal scrolling at any
+   realistic desktop or phone size (scrolling inside an auth modal
+   is a UX dead-end: users assume the form is broken).
+   ============================================================= */
+.niva-auth-modal {
+  max-width: 432px;
+}
+
+.niva-auth-band {
+  background: linear-gradient(155deg, var(--color-forest) 0%, var(--color-forest-dark) 100%);
+  color: #fff;
+  padding: 22px 26px 20px;
+  position: relative;
+  overflow: hidden;
+}
+
+.niva-auth-band-glow {
+  position: absolute;
+  right: -34px;
+  top: -30px;
+  width: 140px;
+  height: 140px;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(169, 185, 159, 0.2) 0%, transparent 68%);
+  pointer-events: none;
+}
+
+.niva-auth-close {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  background: rgba(255, 255, 255, 0.14);
+  border: none;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  color: #fff;
+  transition: background 160ms ease;
+}
+.niva-auth-close:hover {
+  background: rgba(255, 255, 255, 0.26);
+}
+
+.niva-auth-band-brandrow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+
+.niva-auth-band-word {
+  font-weight: 800;
+  letter-spacing: 0.14em;
+  font-size: 14px;
+}
+
+.niva-auth-band-title {
+  position: relative;
+  margin: 0;
+  font-family: var(--font-serif);
+  font-size: 24px;
+  font-weight: 700;
+  line-height: 1.15;
+}
+
+.niva-auth-band-sub {
+  position: relative;
+  margin: 5px 0 0;
+  color: rgba(255, 255, 255, 0.82);
+  font-size: 13px;
+}
+
+.niva-auth-body {
+  padding: 18px 26px 20px;
+}
+
+.niva-auth-field {
+  margin-bottom: 10px;
+}
+
+.niva-auth-labelrow {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.niva-auth-label {
+  display: block;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--color-charcoal-muted);
+  margin-bottom: 5px;
+}
+
+.niva-auth-forgot {
+  background: none;
+  border: none;
+  color: var(--color-forest);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  padding: 0;
+  margin-bottom: 5px;
+}
+
+.niva-auth-inputwrap {
+  position: relative;
+}
+
+.niva-auth-inputicon {
+  position: absolute;
+  left: 12px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--color-charcoal-light);
+  pointer-events: none;
+}
+
+.niva-auth-input-pw {
+  padding-right: 44px;
+}
+
+.niva-auth-eye {
+  position: absolute;
+  right: 8px;
+  top: 50%;
+  transform: translateY(-50%);
+  background: none;
+  border: none;
+  cursor: pointer;
+  display: flex;
+  color: var(--color-charcoal-muted);
+  padding: 4px;
+}
+
+.niva-auth-error {
+  background: var(--color-terracotta-pale);
+  color: var(--color-terracotta-dark);
+  border: 1px solid rgba(155, 94, 60, 0.28);
+  padding: 9px 12px;
+  border-radius: 8px;
+  font-size: 13px;
+  margin: 2px 0 8px;
+}
+
+.niva-auth-submit {
+  width: 100%;
+  padding: 12px;
+  border-radius: var(--radius-full);
+  border: none;
+  margin-top: 6px;
+  background: var(--color-forest);
+  color: #f6f2e9;
+  font-weight: 700;
+  font-size: 14.5px;
+  letter-spacing: 0.02em;
+  cursor: pointer;
+  box-shadow: var(--shadow-sm);
+  transition: opacity 160ms ease, box-shadow 160ms ease;
+}
+.niva-auth-submit:hover:not(:disabled) {
+  box-shadow: var(--shadow-md);
+}
+.niva-auth-submit:disabled {
+  background: var(--color-forest-light);
+  cursor: wait;
+  opacity: 0.75;
+  box-shadow: none;
+}
+
+.niva-auth-switch {
+  text-align: center;
+  margin: 12px 0 0;
+  font-size: 13px;
+  color: var(--color-charcoal-muted);
+}
+
+.niva-auth-switch-btn {
+  background: none;
+  border: none;
+  color: var(--color-forest);
+  font-weight: 700;
+  cursor: pointer;
+  font-size: 13px;
+  text-decoration: underline;
+  text-decoration-color: rgba(24, 58, 42, 0.35);
+  text-underline-offset: 3px;
+}
+
+.niva-auth-vendor {
+  margin-top: 14px;
+  padding-top: 13px;
+  border-top: 1px solid var(--color-border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.niva-auth-vendor-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.niva-auth-vendor-ic {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  background: var(--color-forest-pale);
+  color: var(--color-forest);
+  flex: none;
+}
+
+.niva-auth-vendor-title {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--color-forest);
+}
+
+.niva-auth-vendor-sub {
+  font-size: 11.5px;
+  color: var(--color-charcoal-muted);
+}
+
+.niva-auth-vendor-btn {
+  background: none;
+  border: 1.5px solid var(--color-forest);
+  color: var(--color-forest);
+  font-weight: 700;
+  font-size: 12px;
+  border-radius: var(--radius-full);
+  padding: 6px 14px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 160ms ease, color 160ms ease;
+}
+.niva-auth-vendor-btn:hover {
+  background: var(--color-forest);
+  color: #f6f2e9;
+}
+
+/* Short viewports (compact laptops, landscape phones): tighten everything
+   so the whole modal still fits in one view with no scrolling. */
+@media (max-height: 820px) {
+  .niva-auth-band {
+    padding: 16px 24px 14px;
+  }
+  .niva-auth-band-brandrow {
+    margin-bottom: 5px;
+  }
+  .niva-auth-band-brandrow svg {
+    width: 30px;
+    height: 30px;
+  }
+  .niva-auth-band-title {
+    font-size: 20px;
+  }
+  .niva-auth-band-sub {
+    font-size: 12px;
+    margin-top: 3px;
+  }
+  .niva-auth-body {
+    padding: 14px 24px 16px;
+  }
+  .niva-auth-field {
+    margin-bottom: 8px;
+  }
+  .niva-auth-label {
+    margin-bottom: 4px;
+  }
+  .niva-auth-input {
+    padding: 9px 12px 9px 34px;
+  }
+  .niva-auth-submit {
+    margin-top: 4px;
+    padding: 10px;
+  }
+  .niva-auth-switch {
+    margin-top: 9px;
+  }
+  .niva-auth-vendor {
+    margin-top: 11px;
+    padding-top: 10px;
+  }
+}
+
+/* Phones: slimmer margins and stack the vendor row. */
+@media (max-width: 480px) {
+  .niva-auth-band {
+    padding: 16px 20px 14px;
+  }
+  .niva-auth-body {
+    padding: 14px 20px 16px;
+  }
+  .niva-auth-vendor {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 10px;
+  }
+}
+
+/* Ultra-short viewports (small phones like iPhone SE at 568px, landscape
+   phones, tiny windows): collapse the brand band to one slim row and hide
+   secondary text so the whole form fits in a single view with NO internal
+   scrolling. */
+@media (max-height: 660px) {
+  .modal-overlay {
+    padding: 8px;
+  }
+  .modal-content.niva-auth-modal {
+    max-height: calc(100dvh - 16px);
+  }
+  .niva-auth-band-glow {
+    display: none;
+  }
+  .niva-auth-band {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 10px 40px 10px 20px;
+  }
+  .niva-auth-band-brandrow {
+    margin-bottom: 0;
+  }
+  .niva-auth-band-brandrow svg {
+    width: 26px;
+    height: 26px;
+  }
+  .niva-auth-band-word {
+    display: none;
+  }
+  .niva-auth-band-title {
+    font-size: 17px;
+  }
+  .niva-auth-band-sub {
+    display: none;
+  }
+  .niva-auth-close {
+    top: 50%;
+    right: 8px;
+    transform: translateY(-50%);
+    width: 26px;
+    height: 26px;
+  }
+  .niva-auth-body {
+    padding: 10px 20px 12px;
+  }
+  .niva-auth-field {
+    margin-bottom: 6px;
+  }
+  .niva-auth-label {
+    font-size: 10px;
+    margin-bottom: 2px;
+  }
+  .niva-auth-input {
+    padding: 6px 10px 6px 32px;
+    font-size: 13.5px;
+  }
+  .niva-auth-error {
+    padding: 6px 10px;
+    font-size: 12px;
+    margin-bottom: 6px;
+  }
+  .niva-auth-submit {
+    margin-top: 2px;
+    padding: 8px;
+    font-size: 13.5px;
+  }
+  .niva-auth-switch {
+    margin-top: 6px;
+    font-size: 12px;
+  }
+  .niva-auth-switch-btn {
+    font-size: 12px;
+  }
+  .niva-auth-vendor {
+    margin-top: 7px;
+    padding-top: 7px;
+  }
+  .niva-auth-vendor-sub {
+    display: none;
+  }
+  .niva-auth-vendor-ic {
+    display: none;
+  }
+  .niva-auth-vendor-btn {
+    padding: 4px 11px;
+    font-size: 11.5px;
+  }
+}
+
+/* Absolute floor (tiny split windows, ~400px-tall browser area):
+   compress fields to their minimum usable size so even here the form
+   renders in one view with zero scrolling. */
+@media (max-height: 440px) {
+  .modal-overlay {
+    padding: 6px;
+  }
+  .modal-content.niva-auth-modal {
+    max-height: calc(100dvh - 12px);
+  }
+  .niva-auth-band {
+    padding: 7px 36px 7px 16px;
+  }
+  .niva-auth-band-title {
+    font-size: 15px;
+  }
+  .niva-auth-band-brandrow svg {
+    width: 22px;
+    height: 22px;
+  }
+  .niva-auth-close {
+    width: 22px;
+    height: 22px;
+  }
+  .niva-auth-body {
+    padding: 8px 16px 9px;
+  }
+  .niva-auth-field {
+    margin-bottom: 4px;
+  }
+  .niva-auth-label {
+    font-size: 9px;
+    margin-bottom: 1px;
+    letter-spacing: 0.04em;
+  }
+  .niva-auth-input {
+    padding: 4px 8px 4px 30px;
+    font-size: 13px;
+  }
+  .niva-auth-submit {
+    margin-top: 1px;
+    padding: 6px;
+    font-size: 13px;
+  }
+  .niva-auth-switch {
+    margin-top: 5px;
+    font-size: 11.5px;
+  }
+  .niva-auth-switch-btn {
+    font-size: 11.5px;
+  }
+  .niva-auth-vendor {
+    margin-top: 5px;
+    padding-top: 5px;
+  }
 }
 
 .modal-content-lg {
@@ -447,6 +1227,109 @@ a {
 
 .modal-content-xl {
   max-width: 1160px;
+}
+
+/* =============================================================
+   CHECKOUT FLOW SHEETS — order confirmation (+ checkout)
+
+   These panels are a fixed column, not one long scroll box: the head
+   stays put and only the body scrolls. Previously the body was capped
+   with an inline `max-height: 75vh`, which is measured against the
+   viewport rather than the space left inside the panel — so on short
+   screens the body ran past the panel's bottom edge, the primary
+   button was clipped and could not be scrolled to.
+   ============================================================= */
+.modal-content.order-confirm {
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  overflow: hidden;
+}
+
+/* Checkout keeps the plain scrolling modal (its whole sheet scrolls) — only
+   the outer padding is removed so the header and step bar sit flush. */
+.modal-content.checkout-sheet {
+  padding: 0;
+}
+
+.order-confirm-head {
+  flex: 0 0 auto;
+  position: relative;
+  padding: 28px 32px;
+  background: linear-gradient(135deg, var(--color-forest) 0%, var(--color-forest-dark) 100%);
+  color: #ffffff;
+}
+
+.order-confirm-close {
+  position: absolute;
+  top: 14px;
+  right: 14px;
+  padding: 8px;
+  border-radius: var(--radius-full);
+  color: #a9b89f;
+  line-height: 0;
+}
+
+.order-confirm-close:hover {
+  background: rgba(255, 255, 255, 0.1);
+  color: #f6f2e9;
+}
+
+.order-confirm-title {
+  font-family: var(--font-serif);
+  font-weight: 400;
+  font-size: clamp(1.45rem, 3.6vw, 2.1rem);
+  line-height: 1.2;
+  color: #f6f2e9;
+}
+
+.order-confirm-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 28px 32px 32px;
+}
+
+/* Long label + two icons: must wrap inside the panel instead of forcing
+   the button wider than the mobile modal (376px wide at a 342px panel). */
+.order-confirm-cta {
+  width: 100%;
+  max-width: 100%;
+  padding: 16px 20px;
+  white-space: normal;
+  line-height: 1.3;
+}
+
+@media (max-width: 640px) {
+  .order-confirm-head {
+    padding: 20px 20px 18px;
+  }
+  .order-confirm-close {
+    top: 8px;
+    right: 8px;
+  }
+  .order-confirm-body {
+    padding: 18px 16px 24px;
+  }
+  .order-confirm-cta {
+    font-size: 0.92rem;
+    padding: 14px 16px;
+  }
+}
+
+/* Short landscape windows / small phones: keep the head compact so the body
+   keeps the majority of the panel. */
+@media (max-height: 660px) {
+  .order-confirm-head {
+    padding: 16px 20px 14px;
+  }
+  .order-confirm-title {
+    font-size: clamp(1.3rem, 3vw, 1.7rem);
+  }
+  .order-confirm-body {
+    padding: 16px 20px 20px;
+  }
 }
 
 /* Drawer */
@@ -622,4 +1505,282 @@ a {
   font-weight: 600;
   color: var(--color-forest);
   margin-bottom: 6px;
+}
+
+/* =============================================================
+   VENDOR ENQUIRY COMPOSER — "Message <vendor>" modal
+   ============================================================= */
+.niva-enquiry-card {
+  max-width: 540px;
+  padding: 0;
+}
+
+.niva-enquiry-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 24px 24px 18px;
+  background: linear-gradient(180deg, var(--color-forest-pale) 0%, var(--bg-surface) 92%);
+  border-bottom: 1px solid var(--color-border);
+  border-radius: var(--radius-xl) var(--radius-xl) 0 0;
+}
+
+.niva-enquiry-identity {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  min-width: 0;
+}
+
+.niva-enquiry-icon {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  border-radius: var(--radius-full);
+  background: var(--color-forest);
+  color: var(--bg-primary);
+  box-shadow: 0 4px 12px rgba(24, 58, 42, 0.18);
+}
+
+.niva-enquiry-heading {
+  min-width: 0;
+}
+
+.niva-enquiry-title {
+  margin: 1px 0 0;
+  font-family: var(--font-serif);
+  font-size: 1.35rem;
+  line-height: 1.25;
+  color: var(--color-forest);
+  overflow-wrap: anywhere;
+}
+
+.niva-enquiry-sub {
+  margin-top: 5px;
+  font-size: 0.84rem;
+  line-height: 1.45;
+  color: var(--color-charcoal-muted);
+}
+
+.niva-enquiry-close {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  margin: -4px -4px 0 0;
+  border-radius: var(--radius-full);
+  color: var(--color-charcoal-muted);
+  background: transparent;
+  transition: background var(--transition-fast), color var(--transition-fast);
+}
+
+.niva-enquiry-close:hover {
+  background: rgba(24, 58, 42, 0.08);
+  color: var(--color-forest);
+}
+
+.niva-enquiry-body {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 20px 24px 24px;
+}
+
+.niva-enquiry-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-surface-subtle);
+  border: 1px solid var(--color-border);
+  color: var(--color-charcoal-muted);
+  font-size: 0.8rem;
+  line-height: 1.5;
+}
+
+.niva-enquiry-note svg {
+  flex: 0 0 auto;
+  margin-top: 1px;
+  color: var(--color-sage-dark);
+}
+
+.niva-enquiry-note strong {
+  color: var(--color-charcoal);
+  font-weight: 600;
+}
+
+.niva-enquiry-label {
+  display: block;
+  margin-bottom: -6px;
+  font-size: 0.7rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--color-charcoal-muted);
+}
+
+.niva-enquiry-textarea {
+  width: 100%;
+  min-height: 148px;
+  padding: 14px 16px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--color-border);
+  background: var(--bg-surface);
+  color: var(--color-charcoal);
+  font-family: var(--font-sans);
+  font-size: 0.9rem;
+  line-height: 1.55;
+  resize: vertical;
+  outline: none;
+  transition: border-color var(--transition-fast), box-shadow var(--transition-fast);
+}
+
+.niva-enquiry-textarea::placeholder {
+  color: var(--color-charcoal-light);
+}
+
+.niva-enquiry-textarea:focus {
+  border-color: var(--color-forest);
+  box-shadow: 0 0 0 3px rgba(24, 58, 42, 0.12);
+}
+
+.niva-enquiry-textarea:disabled {
+  background: var(--bg-surface-subtle);
+  color: var(--color-charcoal-muted);
+}
+
+.niva-enquiry-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.niva-enquiry-count {
+  font-size: 0.75rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--color-charcoal-muted);
+}
+
+.niva-enquiry-count.is-near-limit {
+  color: var(--color-warning);
+}
+
+.niva-enquiry-hint {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 0.72rem;
+  color: var(--color-charcoal-light);
+  white-space: nowrap;
+}
+
+.niva-enquiry-hint kbd {
+  padding: 1px 5px;
+  border: 1px solid var(--color-border);
+  border-bottom-color: rgba(36, 36, 36, 0.18);
+  border-radius: 5px;
+  background: var(--bg-surface);
+  font-family: var(--font-sans);
+  font-size: 0.68rem;
+  font-weight: 600;
+  color: var(--color-charcoal-muted);
+}
+
+.niva-enquiry-send {
+  min-height: 44px;
+  padding: 0 22px;
+}
+
+.niva-enquiry-send:disabled,
+.niva-enquiry-send:disabled:hover {
+  opacity: 0.55;
+  cursor: not-allowed;
+  transform: none;
+  box-shadow: none;
+  background-color: var(--color-forest);
+}
+
+.niva-enquiry-success {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: start;
+  gap: 2px 12px;
+  padding: 16px;
+  border-radius: var(--radius-md);
+  border: 1px solid rgba(30, 126, 69, 0.18);
+  background: var(--color-success-pale);
+  font-size: 0.88rem;
+  line-height: 1.5;
+}
+
+.niva-enquiry-success-icon {
+  display: flex;
+  color: var(--color-success);
+}
+
+.niva-enquiry-success strong {
+  display: block;
+  margin-bottom: 2px;
+  color: var(--color-forest);
+}
+
+.niva-enquiry-success p {
+  font-size: 0.84rem;
+  color: var(--color-charcoal-muted);
+}
+
+.niva-enquiry-done {
+  grid-column: 1 / -1;
+  width: 100%;
+  margin-top: 12px;
+}
+
+@media (max-width: 560px) {
+  .niva-enquiry-head {
+    padding: 20px 18px 16px;
+  }
+
+  .niva-enquiry-body {
+    padding: 18px;
+  }
+
+  .niva-enquiry-title {
+    font-size: 1.2rem;
+  }
+
+  .niva-enquiry-textarea {
+    min-height: 132px;
+  }
+
+  .niva-enquiry-actions {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    align-items: center;
+    gap: 8px 12px;
+  }
+
+  .niva-enquiry-count {
+    grid-column: 1;
+  }
+
+  .niva-enquiry-hint {
+    grid-column: 2;
+    justify-self: end;
+    margin-left: 0;
+  }
+
+  .niva-enquiry-send {
+    grid-column: 1 / -1;
+    width: 100%;
+  }
 }

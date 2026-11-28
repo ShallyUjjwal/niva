@@ -20,6 +20,9 @@ export const TAB_TO_HASH = {
   wishlist: '#/wishlist',
   cart: '#/cart',
   checkout: '#/checkout',
+  // Legal pages, linked from the footer.
+  privacy: '#/privacy',
+  cookies: '#/cookies',
   admin: '#/admin',
   vendors: '#/vendors',
   'vendor-store': '#/vendor-store', // fallback; canonical form is #/vendors/:slug
@@ -42,6 +45,11 @@ export function hashToRoute() {
 
   // Plant deep link → open detail modal (no tab change).
   if (seg === 'plants' && param) return { tab: null, param, plantId: param };
+  // Tracking detail pages, rendered inside My Orders (same tab, different view):
+  //   #/orders/<orderId>      → product order tracking
+  //   #/bookings/<bookingId>  → service booking tracking
+  if (seg === 'orders' && param) return { tab: 'orders', param, orderId: param };
+  if (seg === 'bookings' && param) return { tab: 'orders', param, bookingId: param };
   // Vendor storefront deep link.
   if (seg === 'vendors' && param) return { tab: 'vendor-store', param: decodeURIComponent(param) };
   // Vendor portal sub-pages: login, register, orders, products, enquiries, …
@@ -86,6 +94,18 @@ export function vendorSlugFromHash() {
 export function vendorPageFromHash() {
   const m = (window.location.hash || '').match(/^#\/vendor\/([^/]+)/);
   return m ? m[1] : null;
+}
+
+// Tracking ids straight from the URL — used by My Orders to decide whether it
+// renders the list or a tracking page (deep links and back/forward included).
+export function orderIdFromHash() {
+  const m = (window.location.hash || '').match(/^#\/orders\/([^/?]+)/);
+  return m ? decodeURIComponent(m[1]) : null;
+}
+
+export function bookingIdFromHash() {
+  const m = (window.location.hash || '').match(/^#\/bookings\/([^/?]+)/);
+  return m ? decodeURIComponent(m[1]) : null;
 }
 
 export function plantIdFromHash() {

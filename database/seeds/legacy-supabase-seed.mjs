@@ -32,6 +32,7 @@
 // =====================================================================
 
 import { randomUUID } from 'node:crypto';
+import { DEMO_VENDOR_EMAILS, demoAccountPolicy } from './demoAccounts.mjs';
 import { PLANTS_DATA } from '../../frontend/src/data/mockData.js';
 import { VENDORS_DATA, VENDOR_LISTINGS } from '../../frontend/src/data/vendors.js';
 import { CITIES_MOCK, SOCIETIES_MOCK } from '../../frontend/src/data/categories.js';
@@ -39,16 +40,12 @@ import { CITIES_MOCK, SOCIETIES_MOCK } from '../../frontend/src/data/categories.
 const LIVE = process.argv.includes('--live');
 
 // ---------------------------------------------------------------------
-// Vendor login credentials. The first two match what your VendorPortal
-// login screen already advertises as demo accounts; the other two are
-// new — added here so all 4 seeded vendors are actually logins.
+// Vendor logins come from the shared demo-account policy: the addresses are
+// listed in ./demoAccounts.mjs and the password is DEMO_ACCOUNT_PASSWORD.
+// This script contains no password literal and prints none. Demo accounts
+// are disabled unless ENABLE_DEMO_ACCOUNTS=true, and NODE_ENV=production
+// refuses them.
 // ---------------------------------------------------------------------
-const VENDOR_CREDENTIALS = {
-  'green-leaf-nursery': { email: 'greenleaf@niva.com', password: 'demo1234' },
-  'urban-plants-co': { email: 'urbanplants@niva.com', password: 'demo1234' },
-  'garden-house': { email: 'gardenhouse@niva.com', password: 'demo1234' },
-  'the-potting-shed': { email: 'pottingshed@niva.com', password: 'demo1234' },
-};
 
 // Your prototype's plant "category" tags are filter-style labels, not a
 // fixed taxonomy — map each to the closest real category in the schema.
@@ -293,18 +290,22 @@ async function seedLocations(db) {
   }
 }
 
-async function seedVendors(db) {
+async function seedVendors(db, policy) {
   console.log('\n🏪 Vendor accounts & storefronts...');
+  if (!policy.enabled) {
+    console.log(`   ⏭  skipped — ${policy.reason}`);
+    return {};
+  }
   const vendorDbIdByJsId = {};
 
   for (const v of VENDORS_DATA) {
-    const creds = VENDOR_CREDENTIALS[v.id];
-    if (!creds) {
-      console.log(`   ⚠ skipped "${v.businessName}" — no credentials defined for jsId "${v.id}"`);
+    const email = DEMO_VENDOR_EMAILS[v.id];
+    if (!email) {
+      console.log(`   ⚠ skipped "${v.businessName}" — no demo login defined for jsId "${v.id}"`);
       continue;
     }
 
-    const userId = await db.createOrGetVendorUser(creds.email, creds.password, v.ownerName);
+    const userId = await db.createOrGetVendorUser(email, policy.password, v.ownerName);
     await db.setProfileVendorRole(userId, { fullName: v.ownerName, phone: v.phone });
 
     const openingHours = parseOpeningHours(v.openingHours);
@@ -335,7 +336,7 @@ async function seedVendors(db) {
     });
 
     vendorDbIdByJsId[v.id] = vendorRow.id;
-    console.log(`   ✓ ${v.businessName}  →  login: ${creds.email} / ${creds.password}`);
+    console.log(`   ✓ ${v.businessName}  →  login: ${email}`);
   }
 
   return vendorDbIdByJsId;
@@ -400,13 +401,27 @@ async function main() {
 
   const db = LIVE ? await makeRealDb() : makeStubDb();
 
+  let policy;
+  try {
+    policy = demoAccountPolicy();
+  } catch (err) {
+    console.error(`\n❌ ${err.message}`);
+    console.error('   Nothing was written.');
+    process.exit(1);
+  }
+  if (!policy.enabled) console.log(`\n🔒 Demo accounts: ${policy.reason}`);
+
   await seedLocations(db);
-  const vendorDbIdByJsId = await seedVendors(db);
+  const vendorDbIdByJsId = await seedVendors(db, policy);
   await seedPlants(db, vendorDbIdByJsId);
 
   console.log('\n✅ Done.');
-  console.log('\nVendor logins:');
-  Object.entries(VENDOR_CREDENTIALS).forEach(([jsId, c]) => console.log(`   ${c.email} / ${c.password}   (${jsId})`));
+  if (policy.enabled) {
+    console.log('\nVendor logins (password = DEMO_ACCOUNT_PASSWORD):');
+    Object.entries(DEMO_VENDOR_EMAILS).forEach(([jsId, email]) => console.log(`   ${email}   (${jsId})`));
+  } else {
+    console.log('\nNo vendor logins were created.');
+  }
 
   if (!LIVE) {
     console.log(`\n(dry run) rows that would exist: ` +

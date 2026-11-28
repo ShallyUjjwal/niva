@@ -2,7 +2,6 @@ import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { useGarden } from '../../context/GardenContext';
 import * as api from '../../lib/api';
 import ProductCard from './ProductCard';
-import { SEEDS_DATA, POTS_AND_SUPPLIES } from '../../data/mockData';
 import {
   SlidersHorizontal,
   X,
@@ -19,9 +18,9 @@ import {
 // =====================================================================
 // One shopping experience for Plants | Seeds | Pots (route #/plants).
 // The selected catalog drives (1) products shown, (2) which filters are
-// offered, and (3) filter values. Plants come from the real backend;
-// Seeds/Pots use the existing NIVA mock catalog items (same content as
-// the original Seeds & Pots pages) — no duplicate product systems.
+// offered, and (3) filter values. All three catalogs are real rows in
+// PostgreSQL (`plants` + `categories`), served by one API — Seeds and Pots
+// are catalog categories, not a mock array.
 // =====================================================================
 
 const CATALOGS = [
@@ -29,6 +28,12 @@ const CATALOGS = [
   { id: 'seeds', label: 'Seeds' },
   { id: 'pots', label: 'Pots' },
 ];
+
+// Human copy for the empty state when a whole category has no inventory yet.
+const COMING_SOON = {
+  seeds: 'Seeds are coming soon',
+  pots: 'Pots & supplies are coming soon',
+};
 
 // Server category slug → plant-filter chip id. Additional server categories
 // (loaded from the API) are appended to this list at runtime.
@@ -38,6 +43,24 @@ const CATEGORY_SLUGS = {
   'low-light': 'indoor-plants',
   flowering: 'flowering-plants',
   beginner: 'indoor-plants',
+  'herbs-seeds': 'herbs',
+};
+
+// Homepage collection cards (QuickDiscovery) → initial shop filters, handed
+// over one-shot via sessionStorage ('niva.shop.preset'). Only collections
+// that map to something REAL are listed: a DB category slug, or a client-side
+// attribute/badge filter that actually matches catalog rows. A collection
+// with no backing inventory is not offered at all rather than linked to an
+// empty or unfiltered page.
+const COLLECTION_PRESETS = {
+  indoor: { selectedCategory: 'indoor' },
+  balcony: { selectedCategory: 'balcony' },
+  'low-light': { selectedCategory: 'low-light' },
+  flowering: { selectedCategory: 'flowering' },
+  beginner: { selectedCategory: 'beginner' },
+  'herbs-seeds': { selectedCategory: 'herbs-seeds' },
+  'pet-friendly': { selectedCategory: 'all', onlyPetFriendly: true },
+  'air-purifying': { selectedCategory: 'all', onlyAirPurifying: true },
 };
 
 const STATIC_CATEGORIES = [
@@ -62,7 +85,15 @@ const SORT_PARAMS = {
 const STICKY_TOP = 'calc(var(--nav-height, 74px) + 16px)';
 
 export default function ShopView() {
-  const { searchQuery, setSearchQuery, wishlist, setIsWishlistOpen, shopCatalog, setShopCatalog } = useGarden();
+  const { searchQuery, setSearchQuery, wishlist, setIsWishlistOpen, shopCatalog, setShopCatalog, activeTab, currentSociety, setIsLocationModalOpen } = useGarden();
+  const societyId = currentSociety?.dbId || null;
+
+  // Legacy #/seeds deep link renders the Shop tab; open it on the Seeds
+  // catalog so the link still means what it says. Runs on tab changes only,
+  // so choosing Plants/Pots inside the page is never overridden.
+  useEffect(() => {
+    if (activeTab === 'seeds') setShopCatalog('seeds');
+  }, [activeTab, setShopCatalog]);
 
   // Filters State — grouped per catalog so switching the selector never
   // leaves a stale plant filter applied to seeds or vice versa.
@@ -80,6 +111,29 @@ export default function ShopView() {
   const [seedFilters, setSeedFilters] = useState({ category: 'All', sortBy: 'popular' });
   const [potFilters, setPotFilters] = useState({ material: 'all', maxPrice: 2000, sortBy: 'popular' });
 
+  // Footer deep links (New Arrivals / Best Sellers) preset the plants sort
+  // and homepage collection cards preset the category via sessionStorage
+  // right before navigating here. Consume + clear both on mount so a preset
+  // only applies to the link that set it (no stale filter on later visits).
+  useEffect(() => {
+    let sortPreset = null;
+    let collectionPreset = null;
+    try {
+      sortPreset = window.sessionStorage.getItem('niva.shop.sort');
+      collectionPreset = window.sessionStorage.getItem('niva.shop.preset');
+      if (sortPreset) window.sessionStorage.removeItem('niva.shop.sort');
+      if (collectionPreset) window.sessionStorage.removeItem('niva.shop.preset');
+    } catch { /* private mode */ }
+    const sortOk = ['popular', 'rating', 'price-low', 'price-high', 'newest'].includes(sortPreset);
+    const collection = COLLECTION_PRESETS[collectionPreset];
+    if (!sortOk && !collection) return;
+    setPlantFilters(prev => ({
+      ...prev,
+      ...(sortOk ? { sortBy: sortPreset } : {}),
+      ...(collection || {}),
+    }));
+  }, []);
+
   const selectedCategory = plantFilters.selectedCategory;
   const maxPrice = plantFilters.maxPrice;
   const selectedLight = plantFilters.selectedLight;
@@ -88,9 +142,19 @@ export default function ShopView() {
   const onlyAirPurifying = plantFilters.onlyAirPurifying;
   const onlySummerHardy = plantFilters.onlySummerHardy;
   const onlyWishlisted = plantFilters.onlyWishlisted;
-  const sortBy = plantFilters.sortBy;
 
   const setPf = (patch) => setPlantFilters(prev => ({ ...prev, ...patch }));
+
+  // Each catalog keeps its own sort, so switching tabs never carries a sort
+  // chosen for another product type. All three are resolved by the API.
+  const activeSort = shopCatalog === 'plants'
+    ? plantFilters.sortBy
+    : shopCatalog === 'seeds' ? seedFilters.sortBy : potFilters.sortBy;
+  const setActiveSort = (value) => {
+    if (shopCatalog === 'plants') setPf({ sortBy: value });
+    else if (shopCatalog === 'seeds') setSeedFilters(prev => ({ ...prev, sortBy: value }));
+    else setPotFilters(prev => ({ ...prev, sortBy: value }));
+  };
 
   // Mobile Filter Drawer Toggle
   const [isMobileFilterOpen, setIsMobileFilterOpen] = useState(false);
@@ -101,27 +165,40 @@ export default function ShopView() {
     }
   }, [isMobileFilterOpen]);
 
-  // Server data (plants catalog only — seeds/pots are local NIVA catalog data)
+  // Server data — every catalog (Plants, Seeds, Pots) comes from the same
+  // PostgreSQL-backed /api/plants endpoint, filtered by its category slug.
   const [plants, setPlants] = useState([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(null);
   const [categoryCounts, setCategoryCounts] = useState(null);
 
-  // Fetch from the real backend whenever search/category/price/sort change.
+  // Fetch from the real backend whenever catalog/search/category/price/sort change.
   useEffect(() => {
-    if (shopCatalog !== 'plants') return; // seeds/pots don't hit the API
     let cancelled = false;
     setLoading(true);
     setLoadError(null);
+    // Drop the previous catalog's rows immediately so a Seeds tab never shows
+    // leftover Plants while its own request is in flight.
+    setPlants([]);
+
+    // 'all' is a UI pseudo-category meaning "no filter" — never send it,
+    // the backend would otherwise compare c.slug='all' and return zero rows.
+    const apiCategory = shopCatalog === 'plants'
+      ? (selectedCategory === 'all' ? undefined : (CATEGORY_SLUGS[selectedCategory] || selectedCategory))
+      : shopCatalog;
+    const priceCap = shopCatalog === 'plants' ? maxPrice : shopCatalog === 'pots' ? potFilters.maxPrice : 2000;
 
     api.browsePlants({
       search: searchQuery || undefined,
-      // 'all' is a UI pseudo-category meaning "no filter" — never send it,
-      // the backend would otherwise compare c.slug='all' and return zero rows.
-      category: selectedCategory === 'all' ? undefined : (CATEGORY_SLUGS[selectedCategory] || selectedCategory),
-      maxPrice: maxPrice < 2000 ? maxPrice : undefined,
-      sort: SORT_PARAMS[sortBy],
+      category: apiCategory,
+      // The Plants tab owns this shared table's plant rows only; Seeds/Pots
+      // have their own category tabs (and their own pagination).
+      excludeCategories: shopCatalog === 'plants' ? 'seeds,pots' : undefined,
+      maxPrice: priceCap < 2000 ? priceCap : undefined,
+      sort: SORT_PARAMS[activeSort],
       pageSize: 60,
+      // Only products whose vendor can deliver/pickup in the selected city.
+      societyId: societyId || undefined,
     })
       .then(res => {
         if (cancelled) return;
@@ -140,7 +217,7 @@ export default function ShopView() {
       .finally(() => { if (!cancelled) setLoading(false); });
 
     return () => { cancelled = true; };
-  }, [searchQuery, selectedCategory, maxPrice, sortBy, shopCatalog]);
+  }, [searchQuery, selectedCategory, maxPrice, activeSort, shopCatalog, potFilters.maxPrice, societyId]);
 
   // Load category counts once so the sidebar reflects the live catalog.
   useEffect(() => {
@@ -155,25 +232,17 @@ export default function ShopView() {
     return () => { cancelled = true; };
   }, []);
 
-  // Catalog-shaped product lists -------------------------------------------------
-  // Seeds/Pots reuse the existing NIVA catalog content and the shared
-  // ProductCard (its props are all optional).
-  const shapedSeeds = useMemo(() => SEEDS_DATA.map(s => ({
-    ...s,
-    itemType: 'seed',
-    subtitle: s.seedCount || s.category || 'Seed pack',
-  })), []);
-
-  const shapedPots = useMemo(() => POTS_AND_SUPPLIES.map(p => ({
-    ...p,
-    itemType: 'pot',
-    subtitle: p.material || 'Pot & supply',
-  })), []);
-
-  // Client-side refinements for plant attribute filters the API list
+  // Client-side refinements for catalog attributes the API list
+  // endpoint does not expose as query parameters (seed type, pot material).
+  // Search and price are applied by the server.
   // endpoint does not expose (light/difficulty/pet/air/summer/wishlist).
   const filteredPlants = useMemo(() => {
     return plants.filter(plant => {
+      // The Plants tab shows plants only. "All Categories" intentionally sends
+      // no category filter to the API, which now also holds the Seed/Pot
+      // catalog rows, so they are excluded here.
+      if (plant.categorySlug === 'seeds' || plant.categorySlug === 'pots') return false;
+
       if (selectedLight !== 'all') {
         const light = (plant.light || '').toLowerCase();
         if (selectedLight === 'low' && !light.includes('low')) return false;
@@ -187,7 +256,10 @@ export default function ShopView() {
       }
 
       if (onlyPetFriendly && !plant.petFriendly) return false;
-      if (onlyAirPurifying && !plant.airPurifying) return false;
+      // Air-purifying is expressed as badges in the catalog ("Air Purifier",
+      // "NASA Air Purifier", "Bedroom Oxygen Hero") — there is no separate
+      // airPurifying attribute, so match the badges directly.
+      if (onlyAirPurifying && !(Array.isArray(plant.badges) && plant.badges.some(b => /air|nasa|oxygen/i.test(b)))) return false;
       if (onlySummerHardy && !plant.delhiSummerHardy) return false;
       if (onlyWishlisted && !wishlist.includes(plant.id)) return false;
 
@@ -196,23 +268,14 @@ export default function ShopView() {
   }, [plants, selectedLight, selectedDifficulty, onlyPetFriendly, onlyAirPurifying, onlySummerHardy, onlyWishlisted, wishlist]);
 
   const filteredSeeds = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    return shapedSeeds.filter(s => {
-      if (seedFilters.category !== 'All' && s.category !== seedFilters.category) return false;
-      if (q && !(`${s.name} ${s.description || ''}`.toLowerCase().includes(q))) return false;
-      return true;
-    });
-  }, [shapedSeeds, seedFilters, searchQuery]);
+    if (seedFilters.category === 'All') return plants;
+    return plants.filter(s => s.seedType === seedFilters.category);
+  }, [plants, seedFilters.category]);
 
   const filteredPots = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    return shapedPots.filter(p => {
-      if (potFilters.material !== 'all' && !((p.material || '').toLowerCase().includes(potFilters.material))) return false;
-      if (potFilters.maxPrice < 2000 && Number(p.price) > potFilters.maxPrice) return false;
-      if (q && !(`${p.name} ${p.description || ''}`.toLowerCase().includes(q))) return false;
-      return true;
-    });
-  }, [shapedPots, potFilters, searchQuery]);
+    if (potFilters.material === 'all') return plants;
+    return plants.filter(p => p.materialGroup === potFilters.material);
+  }, [plants, potFilters.material]);
 
   const resetFilters = () => {
     setPlantFilters({ selectedCategory: 'all', maxPrice: 2000, selectedLight: 'all', selectedDifficulty: 'all', onlyPetFriendly: false, onlyAirPurifying: false, onlySummerHardy: false, onlyWishlisted: false, sortBy: 'popular' });
@@ -224,10 +287,27 @@ export default function ShopView() {
   // Current catalog's result list (used by the shared grid + count line)
   const results = shopCatalog === 'seeds' ? filteredSeeds : shopCatalog === 'pots' ? filteredPots : filteredPlants;
   const noun = shopCatalog === 'seeds' ? 'seed packs' : shopCatalog === 'pots' ? 'pots & supplies' : 'plants';
+  const catalogLabel = CATALOGS.find(c => c.id === shopCatalog)?.label || 'Products';
+  // A whole category with no inventory yet (fresh database, before seeding)
+  // gets an honest "coming soon" instead of a generic no-match message.
+  const catalogComingSoon = !loading && !loadError && plants.length === 0 && COMING_SOON[shopCatalog];
+  // No rows at all with a location selected means no vendor can deliver this
+  // catalog there — say so instead of blaming the filters.
+  const noProductsForLocation = !loading && !loadError && plants.length === 0
+    && Boolean(societyId) && !searchQuery.trim();
 
   return (
     <div style={{ padding: '24px 0 60px 0' }}>
       <div className="container">
+
+        {!societyId && (
+          <div className="card-base" style={{ padding: '14px 18px', marginBottom: '16px', display: 'flex', gap: '10px', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between' }}>
+            <span style={{ fontSize: '0.85rem', color: 'var(--color-charcoal-muted)' }}>
+              Choose your delivery location to see products that can actually reach you.
+            </span>
+            <button className="btn btn-primary btn-sm" onClick={() => setIsLocationModalOpen(true)}>Choose location</button>
+          </div>
+        )}
 
         {/* Header Bar — compact; the product experience starts immediately */}
         <div style={{ marginBottom: '20px' }}>
@@ -269,14 +349,15 @@ export default function ShopView() {
               <div style={{ display: 'flex', alignItems: 'center', gap: '8px', background: 'var(--bg-surface)', padding: '6px 14px', borderRadius: 'var(--radius-full)', border: '1px solid var(--color-border)' }}>
                 <span style={{ fontSize: '0.78rem', color: 'var(--color-charcoal-light)', fontWeight: '600' }}>Sort:</span>
                 <select
-                  value={sortBy}
-                  onChange={(e) => setPf({ sortBy: e.target.value })}
+                  value={activeSort}
+                  onChange={(e) => setActiveSort(e.target.value)}
                   style={{ background: 'transparent', border: 'none', outline: 'none', fontSize: '0.84rem', fontWeight: '700', color: 'var(--color-forest)', cursor: 'pointer' }}
                 >
                   <option value="popular">Most Popular</option>
                   <option value="rating">Highest Rated</option>
                   <option value="price-low">Price: Low to High</option>
                   <option value="price-high">Price: High to Low</option>
+                  <option value="newest">New Arrivals</option>
                 </select>
               </div>
             </div>
@@ -651,7 +732,19 @@ export default function ShopView() {
               </span>
             </div>
 
-            {results.length > 0 ? (
+            {loading ? (
+              <div style={{
+                background: 'var(--bg-surface)',
+                borderRadius: 'var(--radius-lg)',
+                padding: '48px 24px',
+                textAlign: 'center',
+                border: '1px dashed var(--color-border)',
+                color: 'var(--color-charcoal-muted)',
+                fontSize: '0.9rem',
+              }}>
+                Loading {catalogLabel.toLowerCase()}…
+              </div>
+            ) : results.length > 0 ? (
               <div className="grid-cards">
                 {results.map(plant => (
                   <ProductCard key={plant.id} plant={plant} />
@@ -665,18 +758,32 @@ export default function ShopView() {
                 textAlign: 'center',
                 border: '1px dashed var(--color-border)'
               }}>
-                <div style={{ fontSize: '2.5rem', marginBottom: '12px' }}>🌿</div>
+                <div style={{ fontSize: '2.5rem', marginBottom: '12px' }}>{catalogComingSoon ? '🌱' : '🌿'}</div>
                 <h3 style={{ fontFamily: 'var(--font-serif)', fontSize: '1.4rem', color: 'var(--color-forest)' }}>
-                  {loadError ? 'Could not reach the NIVA API' : 'No exact match found'}
+                  {loadError
+                    ? 'Could not reach the NIVA API'
+                    : noProductsForLocation
+                      ? 'No products deliver to your location'
+                      : catalogComingSoon || 'No exact match found'}
                 </h3>
                 <p style={{ fontSize: '0.88rem', color: 'var(--color-charcoal-muted)', marginTop: '4px', maxWidth: '380px', margin: '4px auto 20px auto' }}>
                   {loadError
                     ? `Error: ${loadError}. Is the backend running (npm start inside backend/) on port 4000?`
-                    : 'Try loosening your filter parameters or search for general terms like "basil" or "terracotta".'}
+                    : noProductsForLocation
+                      ? `No vendor currently delivers ${catalogLabel.toLowerCase()} to ${currentSociety?.name}. Try another location to see what is available there.`
+                      : catalogComingSoon
+                        ? 'We are stocking this category from verified local vendors. Browse Plants in the meantime — new stock is added as it goes live.'
+                        : 'Try loosening your filter parameters or search for general terms like "basil" or "terracotta".'}
                 </p>
-                <button onClick={resetFilters} className="btn btn-secondary btn-sm">
-                  <RotateCcw size={14} /> Clear All Filters
-                </button>
+                {noProductsForLocation ? (
+                  <button onClick={() => setIsLocationModalOpen(true)} className="btn btn-primary btn-sm">
+                    Change location
+                  </button>
+                ) : !catalogComingSoon && (
+                  <button onClick={resetFilters} className="btn btn-secondary btn-sm">
+                    <RotateCcw size={14} /> Clear All Filters
+                  </button>
+                )}
               </div>
             )}
           </div>

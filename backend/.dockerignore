@@ -1,0 +1,14 @@
+.env
+.env.*
+!.env.example
+.pgdata
+uploads
+node_modules
+*.log
+test
+scripts
+dev-db.mjs
+api-vite.log
+backend.log
+dev-db.log
+vite.log

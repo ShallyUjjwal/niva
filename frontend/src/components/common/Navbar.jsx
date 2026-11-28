@@ -17,7 +17,6 @@ import {
   Users, 
   Wrench, 
   ArrowRight,
-  Radio,
   User as UserIcon
 } from 'lucide-react';
 
@@ -51,8 +50,11 @@ export default function Navbar() {
   const [isMobileSearchOpen, setIsMobileSearchOpen] = useState(false);
   const mobileSearchTriggerRef = useRef(null);
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
-  const [moreMenuOpen, setMoreMenuOpen] = useState(false);
-  const [inspoMenuOpen, setInspoMenuOpen] = useState(false);
+  // ONE shared dropdown state for the whole desktop navbar (Shop / Inspo / Garden).
+  // Exactly one menu can be open at a time; every close path funnels through
+  // setActiveDropdown(null). The menus are rendered conditionally from this
+  // state — no CSS-only :hover/:focus-within display hacks.
+  const [activeDropdown, setActiveDropdown] = useState(null);
   const accountMenuRef = useRef(null);
   const searchContainerRef = useRef(null);
 
@@ -72,6 +74,33 @@ export default function Navbar() {
     document.addEventListener('mousedown', handler);
     return () => document.removeEventListener('mousedown', handler);
   }, [accountMenuOpen]);
+
+  // Route changes reset the dropdown so no stale menu survives navigation.
+  // activeTab already re-renders this component on every navigation.
+  useEffect(() => {
+    setActiveDropdown(null);
+  }, [activeTab]);
+
+  // Click outside any navbar dropdown closes the active one (page clicks are
+  // untouched — we only react to the close).
+  useEffect(() => {
+    if (!activeDropdown) return;
+    const onDocMouseDown = (e) => {
+      const inDropdown = e.target.closest && e.target.closest('.nav-dropdown');
+      if (!inDropdown) setActiveDropdown(null);
+    };
+    document.addEventListener('mousedown', onDocMouseDown);
+    return () => document.removeEventListener('mousedown', onDocMouseDown);
+  }, [activeDropdown]);
+
+  // Escape closes the active dropdown (keyboard accessibility).
+  useEffect(() => {
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') setActiveDropdown(null);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
 
   // Check if any plants need water
   const plantsNeedingWater = myGardenPlants.filter(p => p.lastWateredDaysAgo >= p.waterEveryDays - 1);
@@ -186,7 +215,7 @@ export default function Navbar() {
             />
           </button>
 
-          {/* Floating Location & Satellite Selector Pill */}
+          {/* Floating location selector pill */}
           <button
             onClick={() => setIsLocationModalOpen(true)}
             style={{
@@ -203,12 +232,12 @@ export default function Navbar() {
               transition: 'all 0.2s ease',
               cursor: 'pointer'
             }}
-            className="hide-on-mobile"
+            className="hide-on-mobile nav-location"
           >
-            <Radio size={13} color="var(--color-terracotta)" />
-            <div style={{ textAlign: 'left', lineHeight: '1.2' }}>
-              <span style={{ fontSize: '0.66rem', color: 'var(--color-charcoal-light)', display: 'block' }}>🛰️ Satellite GPS</span>
-              <span style={{ fontWeight: '700', color: 'var(--color-forest)' }}>
+            <MapPin size={13} color="var(--color-terracotta)" style={{ flexShrink: 0 }} />
+            <div style={{ textAlign: 'left', lineHeight: '1.2', minWidth: 0 }}>
+              <span className="nav-location-label" style={{ fontSize: '0.66rem', color: 'var(--color-charcoal-light)', display: 'block' }}>Delivery location</span>
+              <span className="nav-location-name" style={{ fontWeight: '700', color: 'var(--color-forest)' }}>
                 {currentSociety?.name ? currentSociety.name.split(',')[0] : currentCity.name}
               </span>
             </div>
@@ -228,7 +257,7 @@ export default function Navbar() {
             minWidth: '220px',
             transition: 'max-width 0.25s cubic-bezier(0.16, 1, 0.3, 1)'
           }} 
-          className={`search-bar-wrapper${isMobileSearchOpen ? ' mobile-search-open' : ''}`}
+          className={`search-bar-wrapper nav-search${isMobileSearchOpen ? ' mobile-search-open' : ''}`}
         >
           <form onSubmit={handleSearchSubmit} style={{ position: 'relative', width: '100%' }}>
             <Search 
@@ -336,7 +365,7 @@ export default function Navbar() {
                       >
                         <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
                           <img
-                            src={plant.image}
+                            src={api.assetUrl(plant.image)}
                             alt={plant.name}
                             style={{ width: '40px', height: '40px', borderRadius: '6px', objectFit: 'cover' }}
                           />
@@ -428,10 +457,18 @@ export default function Navbar() {
 
         {/* Primary Desktop Navigation Links */}
         <nav style={{ display: 'flex', alignItems: 'center', gap: '4px', flexShrink: 0 }} className="hide-on-nav-collapse">
-          {/* SHOP — Plants / Seeds / Pots (one shopping page, one grid) */}
-          <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }} className="nav-dropdown">
+          {/* SHOP — Plants / Seeds / Pots (one shopping page, one grid).
+              Trigger + dropdown are ONE hover region: enter opens, leaving the
+              whole region closes. ArrowDown opens for keyboard users. */}
+          <div
+            style={{ position: 'relative', display: 'flex', alignItems: 'center' }}
+            className="nav-dropdown"
+            onMouseEnter={() => setActiveDropdown('shop')}
+            onMouseLeave={() => setActiveDropdown(null)}
+          >
             <button
-              onClick={() => { setMoreMenuOpen(false); setInspoMenuOpen(false); setActiveTab('shop'); }}
+              onClick={() => { setActiveDropdown(null); setShopCatalog('plants'); setActiveTab('shop'); }}
+              onKeyDown={(e) => { if (e.key === 'ArrowDown') { e.preventDefault(); setActiveDropdown('shop'); } }}
               style={{
                 padding: '8px 10px',
                 borderRadius: 'var(--radius-full)',
@@ -446,20 +483,30 @@ export default function Navbar() {
             >
               <ShoppingBag size={14} /> Shop <ChevronDown size={13} />
             </button>
+            {/* Invisible hover bridge across the 8px visual gap between the
+                trigger and the menu — lives OUTSIDE the menu so it also
+                exists while the menu is closed, keeping the hover region
+                unbroken while the pointer travels trigger → menu. */}
+            <div aria-hidden="true" style={{ position: 'absolute', top: '100%', left: 0, width: '100%', height: '8px' }} />
             <div className="nav-dropdown-menu" style={{
-              display: 'none', position: 'absolute', top: 'calc(100% + 8px)', left: 0,
+              display: activeDropdown === 'shop' ? 'block' : 'none', position: 'absolute', top: 'calc(100% + 8px)', left: 0,
               minWidth: '150px', background: '#fff', borderRadius: 'var(--radius-md)',
               border: '1px solid var(--color-border)', boxShadow: '0 10px 30px rgba(24,58,42,0.14)',
               padding: '6px', zIndex: 1200,
             }}>
               {[
-                { id: 'plants', label: 'Plants', tab: 'shop' },
+                // Every item sets its catalog explicitly — 'plants' included —
+                // otherwise clicking Plants while the shop shows Seeds/Pots
+                // leaves the old catalog rendered (URL already #/plants, so
+                // nothing visibly changes → looks like a dead link).
+                // All three are real PostgreSQL catalog categories.
+                { id: 'plants', label: 'Plants', tab: 'shop', catalog: 'plants' },
                 { id: 'seeds', label: 'Seeds', tab: 'shop', catalog: 'seeds' },
                 { id: 'pots', label: 'Pots', tab: 'shop', catalog: 'pots' },
               ].map(item => (
                 <button
                   key={item.id}
-                  onClick={() => { setMoreMenuOpen(false); if (item.catalog) setShopCatalog(item.catalog); setActiveTab(item.tab); }}
+                  onClick={() => { setActiveDropdown(null); setShopCatalog(item.catalog); setActiveTab(item.tab); }}
                   style={{
                     display: 'block', width: '100%', textAlign: 'left', padding: '9px 12px',
                     borderRadius: 'var(--radius-sm)', fontSize: '0.85rem', fontWeight: 600,
@@ -472,10 +519,17 @@ export default function Navbar() {
             </div>
           </div>
 
-          {/* INSPO — Vendors / Community / Inspiration (one combined page) */}
-          <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }} className="nav-dropdown">
+          {/* INSPO — Vendors / Community (one combined page).
+              Same shared-region hover architecture as Shop. */}
+          <div
+            style={{ position: 'relative', display: 'flex', alignItems: 'center' }}
+            className="nav-dropdown"
+            onMouseEnter={() => setActiveDropdown('inspo')}
+            onMouseLeave={() => setActiveDropdown(null)}
+          >
             <button
-              onClick={() => { setMoreMenuOpen(false); setInspoMenuOpen(false); setActiveTab('community'); }}
+              onClick={() => { setActiveDropdown(null); setActiveTab('community'); }}
+              onKeyDown={(e) => { if (e.key === 'ArrowDown') { e.preventDefault(); setActiveDropdown('inspo'); } }}
               style={{
                 padding: '8px 10px',
                 borderRadius: 'var(--radius-full)',
@@ -490,8 +544,10 @@ export default function Navbar() {
             >
               Inspo <ChevronDown size={13} />
             </button>
+            {/* Hover bridge over the 8px trigger gap — see Shop. */}
+            <div aria-hidden="true" style={{ position: 'absolute', top: '100%', left: 0, width: '100%', height: '8px' }} />
             <div className="nav-dropdown-menu" style={{
-              display: 'none', position: 'absolute', top: 'calc(100% + 8px)', left: 0,
+              display: activeDropdown === 'inspo' ? 'block' : 'none', position: 'absolute', top: 'calc(100% + 8px)', left: 0,
               minWidth: '160px', background: '#fff', borderRadius: 'var(--radius-md)',
               border: '1px solid var(--color-border)', boxShadow: '0 10px 30px rgba(24,58,42,0.14)',
               padding: '6px', zIndex: 1200,
@@ -499,11 +555,10 @@ export default function Navbar() {
               {[
                 { id: 'vendors', label: 'Vendors', tab: 'vendors' },
                 { id: 'community', label: 'Community', tab: 'community', sub: 'feed' },
-                { id: 'inspiration', label: 'Inspiration', tab: 'community', sub: 'inspiration' },
               ].map(item => (
                 <button
                   key={item.id}
-                  onClick={() => { setMoreMenuOpen(false); setInspoMenuOpen(false); setActiveTab(item.tab); }}
+                  onClick={() => { setActiveDropdown(null); setActiveTab(item.tab); }}
                   style={{
                     display: 'block', width: '100%', textAlign: 'left', padding: '9px 12px',
                     borderRadius: 'var(--radius-sm)', fontSize: '0.85rem', fontWeight: 600,
@@ -557,10 +612,17 @@ export default function Navbar() {
             <Sparkles size={13} color="#D4A373" /> Build
           </button>
 
-          {/* GARDEN — My Garden / Services */}
-          <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }} className="nav-dropdown">
+          {/* GARDEN — My Garden / Services.
+              Same shared-region hover architecture as Shop. */}
+          <div
+            style={{ position: 'relative', display: 'flex', alignItems: 'center' }}
+            className="nav-dropdown"
+            onMouseEnter={() => setActiveDropdown('garden')}
+            onMouseLeave={() => setActiveDropdown(null)}
+          >
             <button
-              onClick={() => { setMoreMenuOpen(false); setInspoMenuOpen(false); setActiveTab('my-garden'); }}
+              onClick={() => { setActiveDropdown(null); setActiveTab('my-garden'); }}
+              onKeyDown={(e) => { if (e.key === 'ArrowDown') { e.preventDefault(); setActiveDropdown('garden'); } }}
               style={{
                 position: 'relative',
                 padding: '8px 11px',
@@ -587,8 +649,10 @@ export default function Navbar() {
                 }} />
               )}
             </button>
+            {/* Hover bridge over the 8px trigger gap — see Shop. */}
+            <div aria-hidden="true" style={{ position: 'absolute', top: '100%', left: 0, width: '100%', height: '8px' }} />
             <div className="nav-dropdown-menu" style={{
-              display: 'none', position: 'absolute', top: 'calc(100% + 8px)', left: 0,
+              display: activeDropdown === 'garden' ? 'block' : 'none', position: 'absolute', top: 'calc(100% + 8px)', left: 0,
               minWidth: '150px', background: '#fff', borderRadius: 'var(--radius-md)',
               border: '1px solid var(--color-border)', boxShadow: '0 10px 30px rgba(24,58,42,0.14)',
               padding: '6px', zIndex: 1200,
@@ -599,7 +663,7 @@ export default function Navbar() {
               ].map(item => (
                 <button
                   key={item.id}
-                  onClick={() => { setMoreMenuOpen(false); setInspoMenuOpen(false); setActiveTab(item.tab); }}
+                  onClick={() => { setActiveDropdown(null); setActiveTab(item.tab); }}
                   style={{
                     display: 'block', width: '100%', textAlign: 'left', padding: '9px 12px',
                     borderRadius: 'var(--radius-sm)', fontSize: '0.85rem', fontWeight: 600,
@@ -631,8 +695,15 @@ export default function Navbar() {
               ...(user?.role === 'vendor' ? [{ label: 'Vendor Portal', onClick: () => { setAccountMenuOpen(false); setActiveTab('vendor-portal'); } }] : []),
               ...(user?.role === 'admin' ? [{ label: 'Admin Dashboard', onClick: () => { setAccountMenuOpen(false); setActiveTab('admin'); } }] : []),
             ];
+            // One account entry point per breakpoint: the bottom navigation owns
+            // Account on mobile/tablet, so the .nav-account rule below hides this
+            // top-bar trigger there — there are never two at once.
             return (
-              <div style={{ position: 'relative' }} ref={accountMenuRef}>
+              <div
+                className="nav-account"
+                style={{ position: 'relative' }}
+                ref={accountMenuRef}
+              >
                 <button
                   onClick={() => setAccountMenuOpen(o => !o)}
                   title={user ? user.email : 'Log in / Sign up'}
@@ -797,8 +868,31 @@ export default function Navbar() {
       <style>{`
         @media (max-width: 1100px) {
           .hide-on-nav-collapse { display: none !important; }
+          /* The search field's 220px floor (set inline) was pushing the whole
+             fixed header past the right edge on tablets, where the desktop
+             nav links are already collapsed. Let it shrink instead. */
+          .nav-search { min-width: 0 !important; }
+        }
+        @media (max-width: 900px) {
+          /* Drop the redundant "Delivery location" caption and truncate the
+             society name so the pill cannot monopolise the bar. */
+          .nav-location-label { display: none !important; }
+          .nav-location-name {
+            display: block;
+            max-width: 132px;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+          }
+          .nav-location { padding: 6px 10px !important; }
         }
         .mobile-search-trigger { display: none; }
+        /* 768px is exactly where the fixed bottom navigation appears, so the
+           rules stay in sync by using the same breakpoint: while the bottom
+           bar offers Account, the top bar must not offer a second one. */
+        @media (max-width: 768px) {
+          .nav-account { display: none !important; }
+        }
         @media (max-width: 640px) {
           .hide-on-mobile { display: none !important; }
           .nav-brand-tagline { display: none !important; }
@@ -826,15 +920,6 @@ export default function Navbar() {
             box-shadow: 0 14px 28px rgba(24, 58, 42, 0.16);
           }
           .search-bar-wrapper.mobile-search-open { display: block; }
-        }
-
-        /* Shop / Inspo / Garden dropdowns: open on hover (desktop), keep
-           click-to-navigate on the label itself. Click fallback via focus. */
-        @media (min-width: 861px) {
-          .nav-dropdown:hover .nav-dropdown-menu,
-          .nav-dropdown:focus-within .nav-dropdown-menu {
-            display: block !important;
-          }
         }
       `}</style>
     </header>

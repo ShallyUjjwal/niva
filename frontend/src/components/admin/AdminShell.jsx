@@ -3,7 +3,7 @@ import { useGarden } from '../../context/GardenContext';
 import { NivaSymbol } from '../brand/NivaLogo';
 import {
   LayoutDashboard, Store, Users, ShoppingBag, Tags, FileWarning,
-  Menu, X, LogOut, CreditCard, Settings, MessageSquare, Sprout,
+  Menu, X, LogOut, CreditCard, Settings, MessageSquare, Sprout, Wallet,
 } from 'lucide-react';
 
 const NAV = [
@@ -13,6 +13,7 @@ const NAV = [
   { id: 'vendors', label: 'Vendors', icon: Store },
   { id: 'users', label: 'Customers', icon: Users },
   { id: 'payments', label: 'Payments', icon: CreditCard },
+  { id: 'settlements', label: 'Settlements', icon: Wallet },
   { id: 'categories', label: 'Categories', icon: Tags },
   { id: 'community', label: 'Community', icon: MessageSquare },
   { id: 'settings', label: 'Settings', icon: Settings },

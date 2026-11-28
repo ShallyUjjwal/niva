@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { pool } from '../db.js';
 import { ah, requireAuth } from '../middleware/auth.js';
+import { reviewLimiter } from '../middleware/rateLimit.js';
 
 const router = Router();
 
@@ -40,11 +41,17 @@ async function findPlantForVendor(plantRef, vendorDbId) {
 
 // POST /api/reviews — create or update the customer's review for a vendor
 // (optionally tied to a specific plant via plantSlug / plantId).
-router.post('/', requireAuth, ah(async (req, res) => {
-  const { vendorSlug, vendorId, plantSlug, plantId, rating, comment } = req.body;
-  if (!rating || rating < 1 || rating > 5) {
-    return res.status(400).json({ error: 'rating must be between 1 and 5.' });
+router.post('/', requireAuth, reviewLimiter, ah(async (req, res) => {
+  const body = req.body || {};
+  const { vendorSlug, vendorId, plantSlug, plantId, comment } = body;
+  const rating = Number(body.rating);
+  if (!Number.isInteger(rating) || rating < 1 || rating > 5) {
+    return res.status(400).json({ error: 'rating must be a whole number between 1 and 5.' });
   }
+  if (comment !== undefined && comment !== null && typeof comment !== 'string') {
+    return res.status(400).json({ error: 'comment must be text.' });
+  }
+  const safeComment = comment ? comment.trim().slice(0, 2000) : null;
 
   // Resolve the vendor: explicitly, or implicitly from the plant when the
   // client only knows the plant (e.g. reviews posted from a plant page).
@@ -67,6 +74,15 @@ router.post('/', requireAuth, ah(async (req, res) => {
   const { plant, error: plantError } = await findPlantForVendor(plantRef, vendor.id);
   if (plantError) return res.status(404).json({ error: plantError });
 
+  // A store cannot write its own reviews (fake-rating / reputation abuse).
+  const { rows: ownerRows } = await pool.query(
+    'select 1 from vendors where id = $1 and user_id = $2',
+    [vendor.id, req.user.sub],
+  );
+  if (ownerRows[0]) {
+    return res.status(403).json({ error: 'You cannot review your own store.' });
+  }
+
   // Manual upsert — NULLs are distinct in unique indexes, so a single
   // ON CONFLICT clause can't cover both store-level and plant-level reviews.
   const { rows: existing } = await pool.query(
@@ -76,12 +92,12 @@ router.post('/', requireAuth, ah(async (req, res) => {
   const { rows } = existing[0]
     ? await pool.query(
         'update reviews set rating = $2, comment = $3, updated_at = now() where id = $1::uuid returning *',
-        [existing[0].id, rating, comment || null]
+        [existing[0].id, rating, safeComment]
       )
     : await pool.query(
         `insert into reviews (customer_id, vendor_id, plant_id, rating, comment)
          values ($1, $2, $3, $4, $5) returning *`,
-        [req.user.sub, vendor.id, plant ? plant.id : null, rating, comment || null]
+        [req.user.sub, vendor.id, plant ? plant.id : null, rating, safeComment]
       );
   res.status(201).json(rows[0]);
 }));
@@ -92,7 +108,8 @@ router.get('/vendor/:slug', ah(async (req, res) => {
   if (!vRows[0]) return res.status(404).json({ error: 'Vendor not found.' });
 
   const { rows } = await pool.query(
-    `select r.*, u.full_name as customer_name,
+    `select r.id, r.rating, r.comment, r.vendor_reply as "vendorReply",
+            r.created_at as "createdAt", u.full_name as customer_name,
             p.name as plant_name, p.slug as plant_slug
      from reviews r
      join users u on u.id = r.customer_id
@@ -101,6 +118,7 @@ router.get('/vendor/:slug', ah(async (req, res) => {
      order by r.created_at desc`,
     [vRows[0].id]
   );
+  // Explicit public fields only — never customer_id / vendor_id internals.
   res.json(rows);
 }));
 

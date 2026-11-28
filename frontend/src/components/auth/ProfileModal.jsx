@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { useGarden } from '../../context/GardenContext';
-import { X } from 'lucide-react';
+import { X, CheckCircle2 } from 'lucide-react';
 
 const inputStyle = {
   width: '100%',
@@ -23,7 +23,7 @@ const labelStyle = {
 
 export default function ProfileModal() {
   const {
-    user, isProfileModalOpen, setIsProfileModalOpen, updateUserProfile, showToast,
+    user, isProfileModalOpen, setIsProfileModalOpen, updateUserProfile,
   } = useGarden();
 
   // Sync the form with the signed-in user EVERY time the modal opens —
@@ -35,6 +35,7 @@ export default function ProfileModal() {
       setPhone(user.phone || '');
       setPassword('');
       setError(null);
+      setSaved(false);
     }
   }, [isProfileModalOpen, user]);
 
@@ -43,6 +44,8 @@ export default function ProfileModal() {
   const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
+  // Save confirmation is shown inline in the form, not as a toast.
+  const [saved, setSaved] = useState(false);
 
   if (!isProfileModalOpen || !user) return null;
 
@@ -50,6 +53,7 @@ export default function ProfileModal() {
     e.preventDefault();
     setBusy(true);
     setError(null);
+    setSaved(false);
     try {
       const updates = {};
       if (fullName !== (user.fullName || '')) updates.fullName = fullName;
@@ -57,7 +61,7 @@ export default function ProfileModal() {
       if (password) updates.password = password;
       await updateUserProfile(updates);
       setPassword('');
-      showToast('Profile updated ✅', 'Your changes have been saved.');
+      setSaved(true);
     } catch (err) {
       setError(err.message);
     } finally {
@@ -67,7 +71,7 @@ export default function ProfileModal() {
 
   return (
     <div className="modal-overlay" onClick={() => setIsProfileModalOpen(false)}>
-      <div className="modal-content" style={{ maxWidth: 430 }} onClick={e => e.stopPropagation()}>
+      <div className="modal-content" style={{ maxWidth: 430, padding: '26px 26px 24px' }} onClick={e => e.stopPropagation()}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
           <h2 style={{ margin: 0, fontSize: 22 }}>My Profile</h2>
           <button
@@ -81,9 +85,25 @@ export default function ProfileModal() {
 
         <div style={{
           background: '#f2f7f3', borderRadius: 12, padding: '12px 14px', marginBottom: 16,
-          fontSize: 13.5, color: '#4c5f53',
+          fontSize: 13.5, color: '#4c5f53', display: 'flex', alignItems: 'center', gap: 8,
         }}>
-          <strong>{user.email}</strong> · role: {user.role}
+          <strong>{user.email}</strong>
+          {/* Internal roles get a badge; customers see just their email —
+              "role: customer" is dev-speak noise in a user-facing modal. */}
+          {user.role === 'vendor' && (
+            <span style={{
+              background: '#2d6a4f', color: '#fff', fontSize: 10.5, fontWeight: 700,
+              letterSpacing: '0.5px', textTransform: 'uppercase',
+              padding: '3px 8px', borderRadius: 999,
+            }}>Vendor</span>
+          )}
+          {user.role === 'admin' && (
+            <span style={{
+              background: '#b45309', color: '#fff', fontSize: 10.5, fontWeight: 700,
+              letterSpacing: '0.5px', textTransform: 'uppercase',
+              padding: '3px 8px', borderRadius: 999,
+            }}>Admin</span>
+          )}
         </div>
 
         <form onSubmit={submit}>
@@ -112,6 +132,19 @@ export default function ProfileModal() {
               background: '#fdecea', color: '#b3261e', padding: '10px 12px',
               borderRadius: 8, fontSize: 13.5, marginBottom: 12,
             }}>{error}</div>
+          )}
+
+          {saved && !error && (
+            <div
+              role="status"
+              style={{
+                background: '#f2f7f3', color: '#2d6a4f', padding: '10px 12px',
+                borderRadius: 8, fontSize: 13.5, marginBottom: 12,
+                display: 'flex', alignItems: 'center', gap: 8,
+              }}
+            >
+              <CheckCircle2 size={16} /> Your changes have been saved.
+            </div>
           )}
 
           <button

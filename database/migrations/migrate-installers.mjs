@@ -7,7 +7,7 @@ import pg from 'pg';
 // All statements are idempotent so re-running is safe.
 
 const pool = new pg.Pool({
-  connectionString: process.env.DATABASE_URL || 'postgres://niva:niva@localhost:5433/niva',
+  connectionString: (process.env.DATABASE_URL || (() => { throw new Error('DATABASE_URL is required. Batch I2d removed the silent localhost fallback; see database/README.md.'); })()),
 });
 
 async function main() {

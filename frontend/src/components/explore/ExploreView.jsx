@@ -1,40 +1,79 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useGarden } from '../../context/GardenContext';
-import { PLANTS_DATA, GARDEN_INSPO_LOOKBOOKS, SERVICES_DATA } from '../../data/mockData';
+import { GARDEN_INSPO_LOOKBOOKS } from '../../data/mockData';
+import * as api from '../../lib/api';
+import { getAllServices } from '../../lib/vendorServicesApi';
+import WaitlistCard from '../common/WaitlistCard';
 import ProductCard from '../shop/ProductCard';
-import { Sparkles, Compass, ArrowRight, Flame, MapPin, Wrench } from 'lucide-react';
+import { Compass, ArrowRight, MapPin } from 'lucide-react';
+
+// Tag → a filter the /api/plants endpoint actually supports. These map the
+// editorial label onto real catalog attributes; anything with no server-side
+// equivalent is dropped rather than faked client-side.
+// Each pill is a real predicate over live catalog rows — every one of these
+// maps to a column or an `attributes` key that actually exists in the DB, so
+// a pill can never advertise a plant the catalog doesn't have. The counts
+// shown under the header come from filtering this same array, so a pill that
+// reports 3 plants really does render 3 purchasable cards.
+const attrOf = (p, key) => {
+  const a = p.attributes;
+  return a && typeof a === 'object' ? a[key] : undefined;
+};
+const badgeList = (p) => {
+  const b = attrOf(p, 'badges');
+  return Array.isArray(b) ? b.map((x) => String(x).toLowerCase()) : [];
+};
+
+const TAG_FILTERS = [
+  { label: 'All', test: () => true },
+  { label: 'Indoor', test: (p) => String(p.indoorOutdoor || '').toLowerCase() === 'indoor' },
+  { label: 'Outdoor', test: (p) => String(p.indoorOutdoor || '').toLowerCase() === 'outdoor' },
+  { label: 'Beginner Friendly', test: (p) => ['easy', 'unkillable'].includes(String(p.difficulty || '').toLowerCase()) || badgeList(p).includes('beginner friendly') },
+  { label: 'Unkillable', test: (p) => String(p.difficulty || '').toLowerCase() === 'unkillable' },
+  { label: 'Pet Safe', test: (p) => attrOf(p, 'petFriendly') === true || badgeList(p).includes('100% pet safe') },
+  { label: 'Air Purifier', test: (p) => badgeList(p).includes('air purifier') },
+  { label: 'Under ₹499', test: (p) => Number(p.price) <= 499 },
+];
+
+const TAGS = TAG_FILTERS.map((f) => f.label);
 
 export default function ExploreView() {
-  const { setActiveTab, setSearchQuery, setSelectedInspoModal, setActiveServiceForBooking, setIsBookingModalOpen } = useGarden();
+  const { setActiveTab, setSelectedInspoModal, setActiveServiceForBooking, setIsBookingModalOpen, currentSociety } = useGarden();
+  const societyId = currentSociety?.dbId || null;
   const [selectedTag, setSelectedTag] = useState('All');
+  const [plants, setPlants] = useState([]);
+  const [services, setServices] = useState([]);
+  const [loading, setLoading] = useState(true);
 
-  const trendingTags = [
-    'All',
-    'Balcony Jungle',
-    'Monsoon Plants',
-    'Beginner Plants',
-    'Delhi Summer Survivors',
-    'Small Space Gardens',
-    'Plants Under ₹499',
-  ];
+  useEffect(() => {
+    let cancelled = false;
+    setLoading(true);
+    Promise.all([
+      api.browsePlants({ pageSize: 60, societyId: societyId || undefined }).catch(() => ({ plants: [] })),
+      getAllServices({ societyId }).catch(() => []),
+    ])
+      .then(([plantRes, svcRows]) => {
+        if (cancelled) return;
+        setPlants((plantRes.plants || []).map(r => ({
+          ...r,
+          ...r.attributes,
+          gallery: (r.images || []).map(i => i.url).filter(Boolean),
+          vendor: r.vendorName,
+          vendorSlug: r.vendorSlug,
+        })));
+        setServices(Array.isArray(svcRows) ? svcRows : []);
+        setLoading(false);
+      })
+      .catch(() => { if (!cancelled) setLoading(false); });
+    return () => { cancelled = true; };
+  }, [societyId]);
 
-  const handleTagClick = (tag) => {
-    setSelectedTag(tag);
-    if (tag === 'Plants Under ₹499') {
-      setSearchQuery('');
-    }
-  };
+  const activeFilter = TAG_FILTERS.find(f => f.label === selectedTag) || TAG_FILTERS[0];
+  const filteredPlants = plants.filter(p => activeFilter.test(p));
 
-  const filteredPlants = PLANTS_DATA.filter(p => {
-    if (selectedTag === 'All') return true;
-    if (selectedTag === 'Balcony Jungle') return p.category === 'balcony' || p.suitableFor.includes('Balcony');
-    if (selectedTag === 'Monsoon Plants') return p.monsoonLover;
-    if (selectedTag === 'Beginner Plants') return p.difficulty === 'Easy' || p.difficulty === 'Unkillable';
-    if (selectedTag === 'Delhi Summer Survivors') return p.delhiSummerHardy;
-    if (selectedTag === 'Small Space Gardens') return p.size === 'Small' || p.size === 'Small to Medium';
-    if (selectedTag === 'Plants Under ₹499') return p.price <= 499;
-    return true;
-  });
+  // Covered areas derived from the services we already fetched — no extra
+  // request, and always consistent with the cards rendered below.
+  const areaLabels = [...new Set(services.flatMap((s) => s.areas || []))].sort();
 
   return (
     <div style={{ padding: '24px 0 60px 0' }}>
@@ -54,10 +93,10 @@ export default function ExploreView() {
 
           {/* Trending Pills */}
           <div style={{ display: 'flex', gap: '8px', overflowX: 'auto', paddingBottom: '6px', marginTop: '20px' }}>
-            {trendingTags.map(tag => (
+            {TAGS.map(tag => (
               <button
                 key={tag}
-                onClick={() => handleTagClick(tag)}
+                onClick={() => setSelectedTag(tag)}
                 className={`filter-chip ${selectedTag === tag ? 'active' : ''}`}
               >
                 {tag}
@@ -74,7 +113,9 @@ export default function ExploreView() {
                 Plants Matching "{selectedTag}"
               </h3>
               <p style={{ fontSize: '0.85rem', color: 'var(--color-charcoal-muted)' }}>
-                Showing {filteredPlants.length} curated varieties
+                {loading
+                  ? 'Loading live catalog…'
+                  : `Showing ${filteredPlants.length} ${filteredPlants.length === 1 ? 'variety' : 'varieties'} from the catalog`}
               </p>
             </div>
             <button onClick={() => setActiveTab('shop')} className="btn btn-secondary btn-sm">
@@ -83,6 +124,11 @@ export default function ExploreView() {
           </div>
 
           <div className="grid-cards">
+            {!loading && filteredPlants.length === 0 && (
+              <p style={{ color: 'var(--color-charcoal-muted)', fontSize: '0.88rem' }}>
+                No plants match this filter yet — try another tag or browse the full catalog.
+              </p>
+            )}
             {filteredPlants.slice(0, 6).map(plant => (
               <ProductCard key={plant.id} plant={plant} />
             ))}
@@ -115,7 +161,7 @@ export default function ExploreView() {
                 style={{ cursor: 'pointer', overflow: 'hidden' }}
               >
                 <div style={{ height: '200px', overflow: 'hidden', position: 'relative' }}>
-                  <img src={inspo.image} alt={inspo.title} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                  <img src={api.assetUrl(inspo.image)} alt={inspo.title} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
                   <span className="badge badge-glass" style={{ position: 'absolute', top: '10px', left: '10px' }}>
                     <MapPin size={11} color="var(--color-terracotta)" /> {inspo.location.split(',')[0]}
                   </span>
@@ -153,20 +199,38 @@ export default function ExploreView() {
           </div>
 
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(280px, 100%), 1fr))', gap: '20px' }}>
-            {SERVICES_DATA.slice(0, 3).map(service => (
+            {services.length === 0 && !loading && (
+              <div style={{ gridColumn: '1 / -1', display: 'flex', flexDirection: 'column', gap: '12px' }}>
+                <p style={{ color: 'var(--color-charcoal-muted)', fontSize: '0.88rem' }}>
+                  No services available in your area yet.
+                </p>
+                <WaitlistCard
+                  key={currentSociety?.id || currentSociety?.name || 'any'}
+                  society={currentSociety?.name}
+                  editableSociety={!currentSociety?.name}
+                  city={currentSociety?.city}
+                  source="explore"
+                  servedAreas={areaLabels}
+                  compact
+                />
+              </div>
+            )}
+            {services.slice(0, 3).map(service => (
               <div key={service.id} className="card-base" style={{ padding: '20px', display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}>
                 <div>
-                  <span className="badge badge-forest" style={{ fontSize: '0.7rem' }}>{service.badge}</span>
+                  <span className="badge badge-forest" style={{ fontSize: '0.7rem' }}>{service.vendorName}</span>
                   <h4 style={{ fontFamily: 'var(--font-serif)', fontSize: '1.2rem', color: 'var(--color-forest)', marginTop: '8px' }}>
-                    {service.title}
+                    {service.emoji} {service.name}
                   </h4>
                   <p style={{ fontSize: '0.8rem', color: 'var(--color-charcoal-muted)', marginTop: '4px' }}>
-                    {service.subtitle}
+                    {service.description}
                   </p>
                 </div>
 
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginTop: '16px', paddingTop: '12px', borderTop: '1px solid var(--color-border)' }}>
-                  <span style={{ fontWeight: '800', color: 'var(--color-forest)' }}>₹{service.price}</span>
+                  <span style={{ fontWeight: '800', color: 'var(--color-forest)' }}>
+                    {service.priceType === 'starting' ? 'From ' : ''}₹{service.price}
+                  </span>
                   <button
                     onClick={() => {
                       setActiveServiceForBooking(service);

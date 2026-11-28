@@ -1,7 +1,10 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { useGarden } from '../../context/GardenContext';
 import { BUILDER_STEPS } from '../../data/categories';
-import { PLANTS_DATA, POTS_AND_SUPPLIES, SERVICES_DATA } from '../../data/mockData';
+import { PLANTS_DATA, POTS_AND_SUPPLIES } from '../../data/mockData';
+import { getAllServices } from '../../lib/vendorServicesApi';
+import { resolveBundleItems } from '../../lib/catalogResolve';
+import { assetUrl } from '../../lib/api';
 import { 
   Sparkles, 
   ArrowRight, 
@@ -22,9 +25,10 @@ import {
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
 import { createGardenGeneration, GARDEN_AI_STAGES } from '../../lib/gardenAi';
+import { notifyGardenGenerated, saveGardenGeneration } from '../../lib/gardenHistory';
 
 export default function GardenBuilder() {
-  const { addMultipleToCart, setIsBookingModalOpen, setActiveServiceForBooking, showToast } = useGarden();
+  const { addMultipleToCart, setIsBookingModalOpen, setActiveServiceForBooking } = useGarden();
 
   // Wizard Step State (1 to 7, then 8 for Result)
   const [currentStep, setCurrentStep] = useState(1);
@@ -41,10 +45,13 @@ export default function GardenBuilder() {
   // photoFile is the ACTUAL image sent to the AI; photoPreview is for display.
   const [photoFile, setPhotoFile] = useState(null);
   const [photoPreview, setPhotoPreview] = useState('/assets/balcony_before.jpg');
+  const [stepError, setStepError] = useState(null);
   const [aiPhase, setAiPhase] = useState('idle'); // idle | generating | done | error
   const [aiStage, setAiStage] = useState(0);
   const [aiError, setAiError] = useState(null);
   const [aiResult, setAiResult] = useState(null); // { url, provider, model }
+  // Installation lookup failure is shown next to the result actions.
+  const [installNotice, setInstallNotice] = useState(null);
 
   // Customization state in result view
   const [customItems, setCustomItems] = useState(null);
@@ -82,7 +89,7 @@ export default function GardenBuilder() {
       setPhotoFile(new File([blob], `${sb.id}.jpg`, { type: blob.type || 'image/jpeg' }));
     } catch {
       setPhotoFile(null);
-      showToast('Sample unavailable', 'Please upload your own photo instead.');
+      setStepError('That sample could not be loaded — please upload your own photo instead.');
     }
   };
 
@@ -90,10 +97,12 @@ export default function GardenBuilder() {
   const handleNext = () => {
     if (currentStep < 7) {
       // The photo IS the space the AI recreates — block advancing without it.
+      // Blocked validation is shown inline above the wizard buttons.
       if (currentStep === 6 && !photoFile) {
-        showToast('Add a photo of your space', 'Upload a photo or pick a sample space — the AI transforms your actual space.');
+        setStepError('Add a photo of your space — upload one or pick a sample. The AI transforms your actual space.');
         return;
       }
+      setStepError(null);
       setCurrentStep(prev => prev + 1);
     } else {
       generateGardenBundle();
@@ -104,6 +113,7 @@ export default function GardenBuilder() {
 
   const handleBack = () => {
     if (currentStep > 1) {
+      setStepError(null);
       setCurrentStep(prev => prev - 1);
     }
   };
@@ -117,7 +127,13 @@ export default function GardenBuilder() {
   };
 
   // Generate tailored bundle based on choices
-  const generateGardenBundle = () => {
+  // Build the curated bundle, then resolve every line against the live
+  // catalog. A line with no catalog row (pots, soil, stands) can never be
+  // delivered — sending it to checkout fails the WHOLE order server-side —
+  // so it is shown as "Not in stock" and excluded from the cart. Resolved
+  // lines take the LIVE catalog name and price; a static price is only a
+  // guess and can drift (e.g. Monstera is listed in the DB at ₹799–950).
+  const generateGardenBundle = async () => {
     let recommendedPlants = [];
     let recommendedSupplies = [];
 
@@ -162,7 +178,6 @@ export default function GardenBuilder() {
         qty: p.qty || 1,
         image: p.image,
         itemType: 'plant',
-        enabled: true
       })),
       ...recommendedSupplies.map(s => ({
         id: s.id,
@@ -171,11 +186,21 @@ export default function GardenBuilder() {
         qty: s.qty || 1,
         image: s.image,
         itemType: 'supply',
-        enabled: true
       }))
     ];
 
-    setCustomItems(initialBundle);
+    try {
+      const { available, unavailable } = await resolveBundleItems(initialBundle);
+      setCustomItems([
+        ...available.map(i => ({ ...i, enabled: true })),
+        ...unavailable.map(i => ({ ...i, enabled: false })),
+      ]);
+    } catch {
+      // Catalog unreachable: show the curated lines but mark them all
+      // non-orderable rather than silently pushing unverifiable items into
+      // the cart and the checkout.
+      setCustomItems(initialBundle.map(i => ({ ...i, enabled: false, orderable: false })));
+    }
   };
 
   // REAL AI transformation: the user's actual uploaded photo + their
@@ -190,22 +215,42 @@ export default function GardenBuilder() {
     setAiPhase('generating');
     setAiStage(0);
     setAiError(null);
+    const answers = {
+      spaceType: selectedSpace,
+      sunlight: selectedSunlight,
+      size: selectedSize,
+      maintenance: selectedTime,
+      style: selectedStyle,
+      budget: selectedBudget,
+      density: 'balanced',
+    };
     try {
       const result = await createGardenGeneration({
         imageFile: photoFile,
-        answers: {
-          spaceType: selectedSpace,
-          sunlight: selectedSunlight,
-          size: selectedSize,
-          maintenance: selectedTime,
-          style: selectedStyle,
-          budget: selectedBudget,
-          density: 'balanced',
-        },
+        answers,
         onStage: setAiStage,
       });
-      setAiResult(result);
+
+      // /recreate already writes the history row. If that write failed it
+      // returns id: null — retry the explicit save so a design is never shown
+      // and then silently lost on refresh.
+      let saved = result;
+      if (!saved?.id) {
+        try {
+          const record = await saveGardenGeneration({
+            generatedImageUrl: saved.url,
+            originalImageUrl: saved.inputImageUrl,
+            provider: saved.provider,
+            model: saved.model,
+            answers,
+          });
+          if (record?.id) saved = { ...saved, id: record.id };
+        } catch { /* the design is still usable; history simply has no row */ }
+      }
+
+      setAiResult(saved);
       setAiPhase('done');
+      notifyGardenGenerated(saved);
       try { confetti({ particleCount: 90, spread: 80, origin: { y: 0.6 } }); } catch (e) { /* decorative */ }
     } catch (err) {
       setAiPhase('error');
@@ -215,9 +260,12 @@ export default function GardenBuilder() {
 
   const capitalize = (str) => str ? str.charAt(0).toUpperCase() + str.slice(1).replace('-', ' ') : '';
 
-  const activeItems = customItems ? customItems.filter(i => i.enabled) : [];
+  // Only enabled AND orderable lines are real: they carry a live catalog
+  // price and can actually be delivered. Everything the customer is charged
+  // for is derived from these — nothing is estimated or invented.
+  const activeItems = customItems ? customItems.filter(i => i.enabled && i.orderable !== false) : [];
   const bundleTotal = activeItems.reduce((sum, item) => sum + (item.price * item.qty), 0);
-  const bundleOriginal = Math.round(bundleTotal * 1.18);
+  const unavailableCount = customItems ? customItems.filter(i => i.orderable === false).length : 0;
 
   const toggleItemEnabled = (index) => {
     setCustomItems(prev => prev.map((item, idx) => idx === index ? { ...item, enabled: !item.enabled } : item));
@@ -228,10 +276,26 @@ export default function GardenBuilder() {
     addMultipleToCart(activeItems, bundleName);
   };
 
-  const handleBookInstallation = () => {
-    const installService = SERVICES_DATA.find(s => s.id === 'srv-garden-installation') || SERVICES_DATA[0];
-    setActiveServiceForBooking(installService);
-    setIsBookingModalOpen(true);
+  // Book a real installation service from an approved vendor. The catalog
+  // is fetched at click time so the modal always opens on a live row (real
+  // price, real service area) that the booking API can actually process —
+  // never a static mock.
+  const handleBookInstallation = async () => {
+    setInstallNotice(null);
+    try {
+      const rows = await getAllServices();
+      const install = rows.find((s) =>
+        ['balcony_setup', 'terrace_setup', 'garden_maintenance'].includes(s.serviceKey)
+      ) || rows.find((s) => s.serviceKey === 'plant_care_visit');
+      if (!install) {
+        setInstallNotice('Installation services are not available in your area yet — we are still onboarding setup partners.');
+        return;
+      }
+      setActiveServiceForBooking(install);
+      setIsBookingModalOpen(true);
+    } catch {
+      setInstallNotice('We could not load installation services right now. Please try again in a moment.');
+    }
   };
 
 
@@ -649,7 +713,7 @@ export default function GardenBuilder() {
                       marginBottom: '12px'
                     }}>
                       <img
-                        src={photoPreview}
+                        src={assetUrl(photoPreview)}
                         alt="Current Space"
                         style={{ width: '100%', height: '100%', objectFit: 'cover' }}
                       />
@@ -732,6 +796,23 @@ export default function GardenBuilder() {
                     );
                   })}
                 </div>
+              </div>
+            )}
+
+            {stepError && (
+              <div
+                role="alert"
+                style={{
+                  marginTop: '20px',
+                  padding: '10px 14px',
+                  borderRadius: 'var(--radius-md)',
+                  background: '#fdecea',
+                  border: '1px solid #f5c6c0',
+                  color: '#b3261e',
+                  fontSize: '0.82rem',
+                }}
+              >
+                {stepError}
               </div>
             )}
 
@@ -879,9 +960,9 @@ export default function GardenBuilder() {
                   </strong>
                   <p style={{ fontSize: '0.84rem', color: 'var(--color-charcoal)', margin: '4px 0 14px' }}>
                     {aiError?.code === 'AI_NOT_CONFIGURED'
-                      ? 'Image generation is not configured on this server yet (missing HF_TOKEN). NIVA does not show simulated designs, so no render is displayed.'
+                      ? (aiError?.message || 'Image generation is not configured on this server yet. NIVA does not show simulated designs, so no render is displayed.')
                       : aiError?.code === 'AI_QUOTA_EXHAUSTED'
-                        ? 'The server\u2019s Hugging Face account has no inference credits left. Add credits or PRO on the Hugging Face billing page, then retry.'
+                        ? (aiError?.message || 'The AI provider has no credits left. Top up and retry.')
                         : (aiError?.message || 'Please try again.')}
                   </p>
                   {aiError?.code === 'AI_NOT_CONFIGURED' ? (
@@ -906,7 +987,7 @@ export default function GardenBuilder() {
                     background: '#183A2A'
                   }}>
                     <img
-                      src={aiResult.url}
+                      src={assetUrl(aiResult.imageUrl || aiResult.url)}
                       alt="Your space transformed by AI"
                       style={{ width: '100%', display: 'block', maxHeight: '520px', objectFit: 'cover' }}
                     />
@@ -915,7 +996,7 @@ export default function GardenBuilder() {
                     </span>
                   </div>
                   <div style={{ display: 'flex', gap: '12px', flexWrap: 'wrap', marginTop: '14px' }}>
-                    <a href={aiResult.url} download target="_blank" rel="noreferrer" className="btn btn-secondary btn-sm">
+                    <a href={assetUrl(aiResult.imageUrl || aiResult.url)} download target="_blank" rel="noreferrer" className="btn btn-secondary btn-sm">
                       <Download size={14} /> View / Download
                     </a>
                     <button onClick={startAiGeneration} className="btn btn-secondary btn-sm">
@@ -973,7 +1054,7 @@ export default function GardenBuilder() {
                     }}
                   >
                     <div style={{ display: 'flex', alignItems: 'center', gap: '14px' }}>
-                      {isCustomizing && (
+                      {isCustomizing && item.orderable !== false && (
                         <input
                           type="checkbox"
                           checked={item.enabled}
@@ -982,7 +1063,7 @@ export default function GardenBuilder() {
                         />
                       )}
                       <img
-                        src={item.image}
+                        src={assetUrl(item.image)}
                         alt={item.name}
                         style={{ width: '52px', height: '52px', borderRadius: 'var(--radius-sm)', objectFit: 'cover' }}
                       />
@@ -990,19 +1071,27 @@ export default function GardenBuilder() {
                         <div style={{ fontWeight: '700', fontSize: '0.95rem', color: 'var(--color-forest)' }}>
                           {item.qty > 1 ? `${item.qty}x ` : ''}{item.name}
                         </div>
-                        <div style={{ fontSize: '0.76rem', color: 'var(--color-charcoal-muted)' }}>
-                          {item.itemType === 'plant' ? '🌱 Plant in nursery pot' : '🪴 Garden essential'}
+                        <div style={{ fontSize: '0.76rem', color: item.orderable === false ? '#B3261E' : 'var(--color-charcoal-muted)' }}>
+                          {item.orderable === false
+                            ? 'Not in stock — not included in your bundle'
+                            : (item.itemType === 'plant' ? '🌱 Plant in nursery pot' : '🪴 Garden essential')}
                         </div>
                       </div>
                     </div>
 
                     <div style={{ textAlign: 'right' }}>
-                      <div style={{ fontSize: '1.05rem', fontWeight: '800', color: 'var(--color-forest)' }}>
-                        ₹{item.price * item.qty}
-                      </div>
-                      <div style={{ fontSize: '0.72rem', color: 'var(--color-charcoal-light)' }}>
-                        (₹{item.price} each)
-                      </div>
+                      {item.orderable === false ? (
+                        <span style={{ fontSize: '0.78rem', fontWeight: 700, color: '#B3261E' }}>Not in stock</span>
+                      ) : (
+                        <>
+                          <div style={{ fontSize: '1.05rem', fontWeight: '800', color: 'var(--color-forest)' }}>
+                            ₹{item.price * item.qty}
+                          </div>
+                          <div style={{ fontSize: '0.72rem', color: 'var(--color-charcoal-light)' }}>
+                            (₹{item.price} each)
+                          </div>
+                        </>
+                      )}
                     </div>
                   </div>
                 ))}
@@ -1021,28 +1110,28 @@ export default function GardenBuilder() {
               }}>
                 <div>
                   <span style={{ fontSize: '0.78rem', color: 'var(--color-forest-dark)', textTransform: 'uppercase', letterSpacing: '0.04em', fontWeight: '700' }}>
-                    Estimated Bundle Cost:
+                    Bundle Cost (live catalog prices)
                   </span>
                   <div style={{ display: 'flex', alignItems: 'baseline', gap: '10px', marginTop: '2px' }}>
                     <span style={{ fontSize: '2rem', fontWeight: '800', color: 'var(--color-forest)' }}>
                       ₹{bundleTotal.toLocaleString('en-IN')}
                     </span>
-                    <span style={{ fontSize: '1.05rem', color: 'var(--color-charcoal-light)', textDecoration: 'line-through' }}>
-                      ₹{bundleOriginal.toLocaleString('en-IN')}
-                    </span>
-                    <span className="badge badge-terracotta">Save 18%</span>
                   </div>
                   <span style={{ fontSize: '0.75rem', color: 'var(--color-charcoal-muted)' }}>
                     Free delivery to your society included
+                    {unavailableCount > 0 && ` · ${unavailableCount} item${unavailableCount > 1 ? 's' : ''} not in stock, excluded`}
                   </span>
                 </div>
 
                 <div className="result-actions" style={{ display: 'flex', gap: '12px', flexWrap: 'wrap' }}>
                   <button
                     onClick={handleAddBundleToCart}
+                    disabled={activeItems.length === 0}
                     className="btn btn-primary btn-lg"
                     style={{
-                      boxShadow: '0 6px 20px rgba(24, 58, 42, 0.35)',
+                      boxShadow: activeItems.length === 0 ? 'none' : '0 6px 20px rgba(24, 58, 42, 0.35)',
+                      opacity: activeItems.length === 0 ? 0.55 : 1,
+                      cursor: activeItems.length === 0 ? 'not-allowed' : 'pointer',
                     }}
                   >
                     <ShoppingBag size={18} /> Add Entire Garden to Cart
@@ -1058,6 +1147,22 @@ export default function GardenBuilder() {
                     <Wrench size={18} /> Book Installation (+₹1,499)
                   </button>
                 </div>
+                {installNotice && (
+                  <div
+                    role="alert"
+                    style={{
+                      flexBasis: '100%',
+                      padding: '10px 14px',
+                      borderRadius: 'var(--radius-md)',
+                      background: '#fdecea',
+                      border: '1px solid #f5c6c0',
+                      color: '#b3261e',
+                      fontSize: '0.82rem',
+                    }}
+                  >
+                    {installNotice}
+                  </div>
+                )}
               </div>
 
             </div>

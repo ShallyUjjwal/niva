@@ -1,6 +1,6 @@
 # Master Document Index
 
-**Owner:** Product operations (proposed) · **Audience:** All NIVA stakeholders · **Status:** Portfolio index for the nine core PM documents · **Version:** 1.1 / 2026-12-10
+**Owner:** Product operations (proposed) · **Audience:** All NIVA stakeholders · **Status:** Portfolio index for the nine core PM documents · **Version:** 1.2 / 2026-12-10
 
 Use this page as the starting point for the NIVA product-management portfolio. The links below point to the nine core documents prepared on the `docs/niva-pm-portfolio` branch. Start with the Product Overview, then read the PRD and discovery documents before reviewing requirements, planning and measurement.
 
@@ -17,6 +17,7 @@ Use this page as the starting point for the NIVA product-management portfolio. T
 | 7 | [Acceptance Criteria](../03_Product_Requirements/Acceptance_Criteria.md) | Testable Given/When/Then expectations linked to the user stories. |
 | 8 | [Product Roadmap](../05_Product_Planning/Product_Roadmap.md) | Proposed priorities, sequencing, dependencies and exit evidence. |
 | 9 | [Product Metrics & KPI Framework](../09_Product_Analytics/Metrics_Framework.md) | Proposed North Star, KPI definitions, funnel, event tracking and measurement plan. |
+| — | **NIVA Presentation** — [PowerPoint](../../../NIVA_Presentation.pptx) · [PDF](../../../NIVA_Presentation.pdf) | Existing presentation deck in editable PowerPoint and PDF formats. |
 
 ## Suggested reading order
 

@@ -1,21 +1,37 @@
 # Master Document Index
 
-**Owner:** Product operations (proposed) · **Audience:** All NIVA stakeholders · **Status:** Index for version 1.0 · **Version:** 1.0 / 2026-11-24
+**Owner:** Product operations (proposed) · **Audience:** All NIVA stakeholders · **Status:** Portfolio index for the nine core PM documents · **Version:** 1.1 / 2026-12-10
 
-Each folder contains the documents listed below. Start from [README](../README.md) for terminology, IDs, evidence rules and maturity status.
+Use this page as the starting point for the NIVA product-management portfolio. The links below point to the nine core documents prepared on the `docs/niva-pm-portfolio` branch. Start with the Product Overview, then read the PRD and discovery documents before reviewing requirements, planning and measurement.
 
-| Folder | Documents |
-|---|---|
-| 01 Product Strategy | Vision and Strategy; Product Overview; BRD; Business Case; Market Research; Competitive Analysis; Business Model and Revenue Strategy; Goals and OKRs; Scope and Boundaries; Opportunity Assessment |
-| 02 Product Discovery | Research Plan; Personas; JTBD; Empathy Maps; Customer Journey Maps; Problem Statements; Interview Guide; Research Findings; Opportunity Solution Tree; Product Hypotheses; Assumptions and Validation Plan |
-| 03 Product Requirements | PRD; FRD; User Stories; Acceptance Criteria; Use Cases; Feature Specifications; Business Rules; Edge Cases; Scope In/Out; Requirements Traceability Matrix |
-| 04 Technical Documentation | TRD; NFR; Architecture Overview; API Requirements and Contracts; Database Requirements; Data Flow; Third-Party Integrations; Security and Privacy; Technical Dependencies; ADRs |
-| 05 Product Planning | Roadmap; Release Plan; RICE; MoSCoW; Impact/Effort; Backlog; Epic Map; Dependency Map; Sprint Framework; Milestone Plan |
-| 06 Product Execution | Jira-Ready Stories; Engineering Breakdown; Sprint Plan; Stakeholder Plan; RACI; RAID; Decision Log; Meeting Notes; Change Request Process; DoR/DoD |
-| 07 UX and Quality | Information Architecture; User Flows; UX Requirements; Wireframe Requirements; Usability Plan; Test Strategy; Test Scenarios; UAT Cases; QA Checklist; Bug Severity/Priority |
-| 08 Launch and Growth | GTM; Launch Plan; Readiness Checklist; Customer Onboarding; Adoption; Support/Feedback; Rollback/Incident Communication; Post-Launch Review |
-| 09 Product Analytics | Metrics Framework; KPI Definitions; North Star; Tracking Plan; Event Specification; Funnel Analysis; Retention; Experimentation; Dashboard Requirements; Product Health Report |
-| 10 Portfolio and Case Study | PM Case Study; Decision Rationale; Problem-to-Solution; Execution Examples; Challenges/Tradeoffs; Lessons; Interview Talking Points; Demo Script |
-| 11 Traceability and Appendix | This Index; Glossary; Feature Status; Traceability Index; Assumptions Register; Risks/Open Questions; Evidence Register; Version History |
+## Core PM portfolio — nine documents
 
-Exact filenames are discoverable from the folder links above; the repository review checklist verifies that every requested filename exists. Proposed content is not a substitute for approved policy or external evidence.
+| # | Document | What it contains |
+|---|---|---|
+| 1 | [Product Overview](../01_Product_Strategy/Product_Overview.md) | Product summary, problem, users, value proposition, scope and current product direction. |
+| 2 | [Master Product Requirements Document (PRD)](../03_Product_Requirements/Product_Requirements_Document_PRD.md) | Product goals, scope, requirements, assumptions, constraints and success measures. |
+| 3 | [Feature Implementation & Verification Register](../11_Traceability_and_Appendix/Feature_Status_Register.md) | Evidence-based view of what is implemented, partially implemented, demo/mock, unimplemented, and what has or has not been verified. |
+| 4 | [User Personas](../02_Product_Discovery/User_Personas.md) | Primary urban plant buyer hypothesis and supporting user archetypes, with research gaps. |
+| 5 | [Customer Journey Maps](../02_Product_Discovery/Customer_Journey_Maps.md) | Customer journey from discovery through purchase, fulfilment, post-purchase and community participation. |
+| 6 | [User Stories](../03_Product_Requirements/User_Stories.md) | User needs expressed as stories, with priorities and implementation caveats. |
+| 7 | [Acceptance Criteria](../03_Product_Requirements/Acceptance_Criteria.md) | Testable Given/When/Then expectations linked to the user stories. |
+| 8 | [Product Roadmap](../05_Product_Planning/Product_Roadmap.md) | Proposed priorities, sequencing, dependencies and exit evidence. |
+| 9 | [Product Metrics & KPI Framework](../09_Product_Analytics/Metrics_Framework.md) | Proposed North Star, KPI definitions, funnel, event tracking and measurement plan. |
+
+## Suggested reading order
+
+1. Understand the product: Product Overview → PRD.
+2. Understand the user: User Personas → Customer Journey Maps.
+3. Translate needs into delivery: User Stories → Acceptance Criteria.
+4. Understand status and priorities: Feature Implementation & Verification Register → Product Roadmap.
+5. Define success measurement: Product Metrics & KPI Framework.
+
+## Other repository documentation
+
+The nine documents above are the focused PM portfolio set, not the complete NIVA documentation. The other folders contain supporting product, technical, QA, deployment, operations and historical materials. Keep those as supporting references; review duplicates and outdated content before considering any deletion.
+
+## Evidence and maturity note
+
+These documents are product-planning and portfolio artefacts. User needs and proposed opportunities are labelled as hypotheses where research has not been conducted. Proposed roadmap items and acceptance criteria are not proof of implementation or successful testing. Use the Feature Implementation & Verification Register and current QA/runtime evidence for actual implementation and verification status.
+
+The root [NIVA_PRD.md](../../../NIVA_PRD.md) is a pointer to the canonical master PRD; maintain the detailed requirements in the linked PRD rather than creating competing versions.

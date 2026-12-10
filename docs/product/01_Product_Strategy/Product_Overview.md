@@ -1,25 +1,40 @@
-# Product Overview
+# NIVA — Product Overview
 
-**Owner:** Product lead (proposed) · **Audience:** Cross-functional team · **Status:** Repository-backed baseline · **Version:** 1.0 / 2026-11-24
+## What is NIVA?
 
-## What NIVA is
+NIVA is a hyperlocal plant and gardening marketplace that connects customers with nearby nurseries. Customers can discover plants and gardening products, place orders, and find gardening services. Nursery vendors can manage their stores, products, inventory, and orders, while NIVA administrators oversee the marketplace.
 
-NIVA is a React/Vite customer experience backed by an Express/PostgreSQL API. Its current product model connects customers with plant vendors and offers catalogue discovery, account and shopping workflows, vendor-managed listings, vendor services, community content, neighborhood lend/borrow, and AI garden design. Admin APIs support marketplace management. The implementation is broad, but feature presence does not establish live deployment or operational readiness.
+## The problem
 
-## Users and core workflows
+Customers often rely on local visits, phone calls, or informal messages to find plants and gardening products. It can be difficult to compare nearby nurseries, understand product availability, confirm delivery coverage, and find gardening services.
 
-| User | Core workflow | Current evidence/status |
-|---|---|---|
-| Customer | Discover plants/vendors → cart → COD or configured online payment → track order | API-backed; real payment provider unverified |
-| Vendor | Register → pending review → manage store/listings → process orders/services | API-backed; live vendor operations unverified |
-| Admin | Review vendors/listings/users, manage catalogue and operations | Role-protected API and admin UI present |
-| Community member | Publish, like, comment, lend/borrow and message | Feed and exchange server-backed; some community actions local-only |
-| Garden user | Save AI generations and use plant-care dashboard | AI history server-backed; My Garden care state is local/demo |
+Local nurseries may also lack a simple digital channel to showcase their products and manage orders.
 
-## Architecture boundary
+## Who uses NIVA?
 
-Frontend and API communicate over `/api`; private image objects are streamed through `/uploads`; Socket.IO shares the API origin. PostgreSQL stores core application records. External providers are optional adapters and need credentials plus acceptance testing. See the [Architecture Overview](../04_Technical_Documentation/System_Architecture_Overview.md) and [Feature Status Register](../11_Traceability_and_Appendix/Feature_Status_Register.md).
+- **Customers** discover nearby products and nurseries, place orders, and manage purchases.
+- **Nursery vendors** maintain their storefronts, listings, stock, and customer orders.
+- **NIVA administrators** review vendors and oversee users, catalogue content, orders, and marketplace operations.
 
-## Product maturity
+## How the product works
 
-Classify NIVA as **pre-launch, implementation-rich, externally unverified**. Current plans describe a single-origin Render Docker deployment, but no deployment or provisioned cloud resources were verified. Public launch, revenue, adoption, and satisfaction metrics are unknown.
+1. A customer selects a location or residential society.
+2. The customer browses products and nearby nurseries.
+3. The customer adds products to a cart and places an order using an available payment option.
+4. The vendor receives and manages the order through the vendor experience.
+5. NIVA provides administrative tools to oversee marketplace activity.
+
+The initial payment approach is cash on delivery. Online payment integration is planned separately.
+
+## Product boundaries
+
+The core marketplace includes product discovery, vendor storefronts, customer ordering, vendor order management, and administration. Gardening services and community experiences are part of the broader product experience.
+
+Razorpay integration, AI garden image generation, and society lending and borrowing are planned for a later phase. The scope of a persistent My Garden experience remains to be decided.
+
+## Product documentation
+
+- [Master Product Requirements Document](../03_Product_Requirements/Product_Requirements_Document_PRD.md)
+- [User Personas](../02_Product_Discovery/User_Personas.md)
+- [Customer Journey Maps](../02_Product_Discovery/Customer_Journey_Maps.md)
+- [Feature Status Register](../11_Traceability_and_Appendix/Feature_Status_Register.md)

@@ -1,35 +1,126 @@
-# Product Requirements Document (PRD)
+# NIVA — Product Requirements Document
 
-**Owner:** Product manager (proposed) · **Audience:** Engineering, design, QA, operations, leadership · **Status:** Baseline for review; launch scope unapproved · **Version:** 1.0 / 2026-11-24
+## 1. Product overview
 
-## Problem and outcome
+NIVA is a hyperlocal plant and gardening marketplace that connects customers with nearby nurseries. Customers can discover plants and gardening products, place orders, and find gardening services. Nurseries can manage their storefronts, products, inventory, and customer orders. NIVA provides the marketplace rules and operational tools needed to support these interactions.
 
-NIVA aims to make local plant discovery and purchase workable for customers while enabling nurseries to operate a storefront and fulfill orders. Business objectives BO-01..BO-04 are defined in [Product Strategy](../01_Product_Strategy/Product_Vision_and_Strategy.md). Market demand, vendor willingness, launch geography and unit economics remain unvalidated.
+## 2. Problem statement
 
-## Product requirements and scope
+Customers often discover and purchase plants through local visits, calls, or informal messaging. They may not know which nearby nurseries have the products they need, whether a nursery serves their location, or what gardening services are available.
 
-| Feature | Requirement intent | Current status | MVP decision |
-|---|---|---|---|
-| F-AUTH-01 | Create, restore, manage and safely revoke a customer/vendor/admin session | PARTIALLY IMPLEMENTED; email provider unverified | Must; verify delivery before required email gate |
-| F-MKT-01 | Discover catalogue products/vendors using real available data | PARTIALLY IMPLEMENTED | Must; validate coverage and stock freshness |
-| F-ORD-01 | Create customer orders with server-authoritative prices and persisted records | PARTIALLY IMPLEMENTED | Must; COD pilot only until payment acceptance |
-| F-ORD-02 | Vendor and customer see valid fulfillment lifecycle | PARTIALLY IMPLEMENTED | Must; match operational reality |
-| F-VND-01 | Vendor onboarding, listing/inventory and order workflows | PARTIALLY IMPLEMENTED | Must; bounded vendor cohort |
-| F-FIN-01 | Record commission, refund adjustments and payout state | PARTIALLY IMPLEMENTED; manual payouts | Must for paid launch; reconcile before scale |
-| F-SRV-01 | Discover and book vendor garden services | PARTIALLY IMPLEMENTED | Optional for initial pilot until provider ops ready |
-| F-GDN-01 | Persistent plant care and garden history | PARTIALLY IMPLEMENTED; My Garden MOCKED / DEMO | Defer care promises until persistence |
-| F-COM-01 / F-LEND-01 | Community content and neighbor exchange | PARTIALLY IMPLEMENTED | Not required for commerce MVP; safety review first |
-| F-AI-01 | Generate and privately retain garden visualization | PARTIALLY IMPLEMENTED; provider UNVERIFIED | Optional, gated, no launch dependency |
-| F-ADM-01 / F-OPS-01 | Govern marketplace and run support, recovery and launch operations | PARTIALLY IMPLEMENTED | Must before public access |
+Local nurseries, meanwhile, may have limited ways to present their products online, keep inventory information organised, and manage orders from digital customers.
 
-## Core functional requirements
+NIVA aims to make local plant shopping easier for customers while giving nurseries a simple way to reach and serve nearby buyers.
 
-Customers can browse without an account, but order placement is authenticated. The server validates catalog identity, quantity, availability, location/fulfillment, and totals; a successful request creates durable order and item snapshots and can be retried idempotently via client reference. COD remains independent. Payment is not considered paid based on browser assertion. Vendors may change only their own listings and orders; admins use protected operations. See [FRD](Functional_Requirements_Document_FRD.md) and [Business Rules](Business_Rules.md).
+## 3. Product goals
 
-## Acceptance and quality
+- Help customers discover relevant plants and gardening products from nearby nurseries.
+- Make product information, pricing, availability, and delivery coverage easier to understand.
+- Give customers a straightforward way to place and manage orders.
+- Help nurseries manage their storefront, catalogue, inventory, and orders.
+- Give NIVA administrators the tools to manage vendors and oversee marketplace activity.
+- Build trust through clear marketplace rules and reliable order handling.
 
-Acceptance is defined by AC-AUTH/AC-MKT/AC-ORD/AC-VND/AC-FIN in [Acceptance Criteria](Acceptance_Criteria.md), test references in [Test Scenarios](../07_UX_and_Quality/Test_Scenarios.md), and NFR-SEC/NFR-DATA/NFR-OPS in [NFR](../04_Technical_Documentation/Non_Functional_Requirements_NFR.md). No performance target or conversion target is declared as measured fact.
+## 4. Target users
 
-## Dependencies and open decisions
+**Customers:** People who want to buy plants, seeds, pots, and related gardening products from nearby nurseries.
 
-Launch depends on founder approval of geography, vendor terms, fulfillment policy, cancellation/refund and support ownership; external validation of payment, email, storage, privacy/legal and backup processes; and persisted My Garden data before making account-level care promises. See [Open Questions](../11_Traceability_and_Appendix/Risks_and_Open_Questions.md).
+**Nursery vendors:** Local nursery owners or staff who want to list products, manage stock, and fulfil customer orders.
+
+**NIVA administrators:** The team responsible for vendor approval, marketplace content, user management, and operational oversight.
+
+## 5. Proposed solution
+
+NIVA provides a shared marketplace where customers can select their location, browse products and nurseries, add products to a cart, and place orders. Vendors manage their own store information, listings, inventory, and order workflows through a vendor area. Administrators oversee vendor access and marketplace operations.
+
+The initial ordering experience is designed around cash on delivery (COD). Any additional payment method must be introduced as a separately planned capability.
+
+## 6. Product scope
+
+### In scope
+
+- Customer location and society selection.
+- Product catalogue for plants, seeds, and pots.
+- Product search, filtering, sorting, and detail pages.
+- Nursery directory and vendor storefronts.
+- Customer accounts, cart, checkout, order history, and order tracking.
+- COD order handling and order status management.
+- Vendor registration and approval.
+- Vendor product, inventory, and order management.
+- Gardening service discovery and booking.
+- Administrative tools for vendor, user, catalogue, order, and marketplace management.
+- Community content and interactions where supported by the agreed launch experience.
+
+### Not included in the initial scope
+
+- Razorpay or other online payment integration.
+- AI-powered garden image generation.
+- Society-level lending and borrowing.
+
+These are planned for a later product phase and should be specified separately before development.
+
+The scope of a persistent **My Garden** experience needs a product decision before it is treated as a committed requirement.
+
+## 7. Functional requirements
+
+### Customer experience
+
+- Customers should be able to browse the catalogue and nursery directory.
+- Customers should be able to select a delivery location and understand whether products or services are available there.
+- Product pages should provide the information needed to make a purchase decision, including price and availability.
+- Customers should be able to add products to a cart and review their order before placing it.
+- Checkout should validate product availability, quantities, delivery details, and order totals.
+- Customers should be able to view their orders and understand their current status.
+- Customers should be able to use the COD option where it is available.
+
+### Vendor experience
+
+- Vendors should be able to register and submit their store details for review.
+- Approved vendors should be able to manage their store profile and product listings.
+- Vendors should be able to update product prices and stock availability.
+- Vendors should be able to view incoming orders and update them through the supported fulfilment process.
+- Vendors should be able to view relevant order and earnings information.
+
+### Administration
+
+- Administrators should be able to review and manage vendor applications.
+- Administrators should be able to manage users, products, categories, and marketplace content.
+- Administrators should be able to oversee orders and handle supported operational actions.
+- Administrative actions should be restricted to authorised roles.
+
+## 8. Non-functional requirements
+
+- **Security:** User data and marketplace operations must be protected by authentication, role-based access, and appropriate server-side validation.
+- **Reliability:** Orders, inventory changes, and financial records must be handled consistently and avoid duplicate processing.
+- **Usability:** Core customer and vendor workflows should be understandable on desktop and mobile devices.
+- **Performance:** Catalogue browsing and key marketplace workflows should respond within acceptable time for normal usage.
+- **Privacy:** Personal information should be collected and used only for clear product purposes, with appropriate privacy information provided.
+- **Maintainability:** The product should support changes to payment, storage, and other external services without unnecessary changes to core marketplace workflows.
+
+## 9. Success measures
+
+The product should be evaluated using measures such as:
+
+- Number of approved vendors with active product listings.
+- Product views and add-to-cart activity.
+- Checkout completion rate.
+- Number of orders placed and completed.
+- Order cancellation and vendor-decline rates.
+- Time taken by vendors to accept orders.
+- Repeat customer purchase rate.
+- Vendor activity and retention.
+
+Targets should be set after reliable baseline data is available. No performance or business outcome should be presented as achieved without measurement.
+
+## 10. Assumptions and constraints
+
+- The initial market is customers and local nurseries in selected Indian cities and residential communities.
+- Vendor participation and product availability depend on each vendor maintaining accurate listings and stock.
+- Delivery coverage and fulfilment depend on the vendor's operating area and agreed marketplace processes.
+- COD is the initial payment approach; online payment integration is outside this phase.
+- Customer demand, vendor willingness, pricing, commission, and launch geography require validation.
+- Legal policies, customer support, refunds, and vendor settlement processes must be defined for the operating model.
+
+## 11. Future considerations
+
+Razorpay integration, AI garden image generation, and society lending and borrowing may be considered in future phases. Each should have its own discovery, requirements, risks, and acceptance criteria before being added to the delivery scope.

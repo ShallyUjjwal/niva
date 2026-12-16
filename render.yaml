@@ -70,8 +70,6 @@ services:
         value: "false"
       - key: OBSERVABILITY_WEBHOOK_URL
         sync: false
-        - key: ALLOWED_ORIGIN
-          sync: false
       # Private object storage. The bucket must block public access.
       - key: STORAGE_DRIVER
         value: s3

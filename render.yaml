@@ -7,7 +7,8 @@
 # docs/STORAGE.md). A container filesystem is ephemeral.
 #
 # Required owner actions before the first deploy:
-#   • create the PostgreSQL instance and paste its internal URL into DATABASE_URL
+#   • create the Neon PostgreSQL database and paste its connection string into
+#     DATABASE_URL in the Render dashboard (a secret; never commit it)
 #   • create the private bucket and set the S3_* values
 #   • set ALLOWED_ORIGIN to the exact frontend origin
 #   • take and verify a backup before running migrations
@@ -28,9 +29,13 @@ services:
         value: production
       - key: DATABASE_URL
         sync: false
-        # Use the INTERNAL Render URL here. The private network does not need TLS.
+        # Neon (external) PostgreSQL: paste the Neon connection string (direct
+        # endpoint) as a dashboard secret. It is reached over the public
+        # internet, so TLS is required.
       - key: DATABASE_SSL
-        value: "false"
+        # "true" = TLS with certificate verification (backend/src/db.js).
+        # Neon's certificates are publicly trusted, so no "no-verify" is needed.
+        value: "true"
       - key: DATABASE_POOL_MAX
         value: "10"
       - key: JWT_SECRET
@@ -89,3 +94,22 @@ services:
         sync: false
       - key: HF_TOKEN
         sync: false
+      # AI plant assistant. The secret values are entered in the Render dashboard
+      # (sync: false) and never stored in this file or in Git. Without
+      # GROQ_API_KEY the assistant answers "not configured"; without both
+      # Langfuse keys tracing stays off. Model names and the rate limit use the
+      # defaults built into the code.
+      - key: GROQ_API_KEY
+        sync: false
+      - key: LANGFUSE_PUBLIC_KEY
+        sync: false
+      - key: LANGFUSE_SECRET_KEY
+        sync: false
+      - key: LANGFUSE_BASEURL
+        value: https://cloud.langfuse.com
+      - key: LANGFUSE_TRACING_ENVIRONMENT
+        value: production
+      # false: only lengths and metadata are sent to Langfuse, no question or
+      # answer text. Switch to true only after the privacy policy covers it.
+      - key: LANGFUSE_CAPTURE_TEXT
+        value: "false"

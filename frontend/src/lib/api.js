@@ -137,6 +137,13 @@ export const forgotPassword = (email) => request('/api/auth/forgot-password', { 
 export const resetPassword = (token, password) => request('/api/auth/reset-password', { method: 'POST', body: { token, password } });
 
 // ---------------------------------------------------------------------
+// AI PLANT ASSISTANT — open to guests; the token (if any) only selects the
+// rate-limit bucket. history is [{role:'user'|'assistant', content}].
+// ---------------------------------------------------------------------
+export const askAssistant = (message, history = [], context = null) =>
+  post('/api/assistant/chat', { message, history, ...(context ? { context } : {}) }, true);
+
+// ---------------------------------------------------------------------
 // PLANTS (public browse)
 // ---------------------------------------------------------------------
 export async function browsePlants(params = {}) {

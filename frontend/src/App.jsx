@@ -12,6 +12,7 @@ import Footer from './components/common/Footer';
 import Notification from './components/common/Notification';
 import LocationModal from './components/common/LocationModal';
 import ConsentBanner from './components/common/ConsentBanner';
+import AssistantChat from './components/assistant/AssistantChat';
 
 // Legal pages — static, verified copy only (Privacy Policy / Cookie Policy).
 import PrivacyPolicy from './components/legal/PrivacyPolicy';
@@ -319,6 +320,7 @@ function MainApp() {
       {activeTab !== 'vendor-portal' && <BookingModal />}
       <Notification />
       <ConsentBanner />
+      {!isAdmin && activeTab !== 'vendor-portal' && <AssistantChat />}
 
       {!isAdmin && <MobileNav />}
       {!isAdmin && <Footer />}

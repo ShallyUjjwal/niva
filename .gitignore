@@ -111,3 +111,4 @@ test-results/
 # Ad-hoc audit/QA scripts and screenshots (local evidence, not release source)
 qa/*.mjs
 qa/*.png
+backend/.models/

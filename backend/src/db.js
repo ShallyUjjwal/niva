@@ -36,17 +36,41 @@ export function sslConfig(env = process.env) {
   return undefined;
 }
 
+const STATEMENT_TIMEOUT_MS = intEnv('DATABASE_STATEMENT_TIMEOUT_MS', 15000);
+
+/**
+ * Some hosted Postgres services (Neon, verified on both its pooled and direct
+ * endpoints) silently ignore the statement_timeout startup parameter, so the
+ * server then enforces no limit at all. Setting it with a real SET command once
+ * the connection is open works everywhere. The pool only hands a client out
+ * after this connect callback runs, so the setting is always in place first.
+ * STATEMENT_TIMEOUT_MS comes from intEnv, so it is always a positive integer.
+ */
+class TimeoutClient extends pg.Client {
+  connect(callback) {
+    if (typeof callback !== 'function') {
+      return super.connect().then(() => this.query(`set statement_timeout = ${STATEMENT_TIMEOUT_MS}`)).then(() => undefined);
+    }
+    super.connect((err) => {
+      if (err) return callback(err);
+      this.query(`set statement_timeout = ${STATEMENT_TIMEOUT_MS}`).then(() => callback(), (e) => callback(e));
+    });
+    return undefined;
+  }
+}
+
 export const pool = new Pool({
   connectionString: process.env.DATABASE_URL,
   max: intEnv('DATABASE_POOL_MAX', 10),
   connectionTimeoutMillis: intEnv('DATABASE_CONNECT_TIMEOUT_MS', 10000),
   idleTimeoutMillis: intEnv('DATABASE_IDLE_TIMEOUT_MS', 30000),
   // Cancelled by the server, so a runaway query cannot pin a client.
-  statement_timeout: intEnv('DATABASE_STATEMENT_TIMEOUT_MS', 15000),
+  statement_timeout: STATEMENT_TIMEOUT_MS,
   // Client-side backstop for a server that never answers at all.
   query_timeout: intEnv('DATABASE_QUERY_TIMEOUT_MS', 20000),
   application_name: 'niva-api',
   ssl: sslConfig(),
+  Client: TimeoutClient,
 });
 
 pool.on('error', (err) => {

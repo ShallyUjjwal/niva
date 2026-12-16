@@ -6,6 +6,10 @@ import { app, allowedOrigins } from './app.js';
 import { attachRealtime } from './realtime.js';
 import { pool } from './db.js';
 import { paymentConfigurationError } from './services/payments/index.js';
+import { initObservability, shutdownObservability } from './services/assistant/observability/langfuse.js';
+
+// Langfuse tracing: stays off unless LANGFUSE_PUBLIC_KEY and LANGFUSE_SECRET_KEY are set. Never throws.
+initObservability();
 
 // ---------------------------------------------------------------------------
 // Startup validation (Batch D, Phase 9)
@@ -184,6 +188,7 @@ if (isProduction) {
     force.unref();
     io.close();
     server.close(async () => {
+      await shutdownObservability(4000);   // flush buffered traces; bounded, never throws
       try { await pool.end(); } catch { /* pool already closing */ }
       process.exit(0);
     });

@@ -1,6 +1,9 @@
 {
   "name": "niva",
   "private": true,
+  "engines": {
+    "node": ">=22"
+  },
   "workspaces": [
     "frontend",
     "backend"

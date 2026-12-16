@@ -38,7 +38,11 @@ FROM node:22-bookworm-slim AS backend-deps
 
 WORKDIR /app
 COPY backend/package.json backend/package-lock.json ./
-RUN npm ci --omit=dev --omit=optional --no-audit --no-fund
+# Optional packages must stay INSTALLED: sharp (used by the local embedding library) ships its Linux binaries as
+# optional packages, and without them the assistant's embeddings cannot load. The dev-only embedded-Postgres
+# launcher is also optional, so it is deleted afterwards to keep it out of the production image.
+RUN npm ci --omit=dev --no-audit --no-fund \
+ && rm -rf node_modules/embedded-postgres node_modules/@embedded-postgres
 
 
 # ---------------------------------------------------------------------------

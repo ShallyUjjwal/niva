@@ -34,6 +34,7 @@ import servicesRoutes from './routes/services.routes.js';
 import locationsRoutes from './routes/locations.routes.js';
 import waitlistRoutes from './routes/waitlist.routes.js';
 import lendRoutes from './routes/lend.routes.js';
+import assistantRoutes from './routes/assistant.routes.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -306,6 +307,7 @@ app.use('/api/services', servicesRoutes);            // vendor services marketpl
 app.use('/api/locations', locationsRoutes);         // real societies/cities/nearby location data
 app.use('/api/waitlist', waitlistRoutes);           // capture demand outside served areas
 app.use('/api/lend', lendRoutes);                   // neighbour Lend & Borrow + DMs
+app.use('/api/assistant', assistantRoutes);         // AI plant assistant (RAG + read-only marketplace tools)
 app.use('/api/uploads', uploadsRoutes);
 
 // In the single-origin production deployment, serve the Vite build from the

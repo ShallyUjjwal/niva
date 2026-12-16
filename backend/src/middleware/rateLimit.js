@@ -151,6 +151,10 @@ export const communityLimiter = actionLimiter('COMMUNITY_RATE_LIMIT', 20, 60 * 6
 // volume (a pickup conversation is several messages), so it gets its own
 // budget instead of sharing the 20/hour community bucket.
 export const messageLimiter = actionLimiter('MESSAGE_RATE_LIMIT', 120, 10 * 60 * 1000);
+// AI assistant: every message costs an LLM call (and possibly an embedding call).
+// Keyed per account when signed in and per IP for guests (userKey falls back to
+// the IP), so one guest cannot drain the budget of signed-in users.
+export const assistantLimiter = actionLimiter('ASSISTANT_RATE_LIMIT', 30, 10 * 60 * 1000);
 export const profileLimiter = actionLimiter('PROFILE_RATE_LIMIT', 20, 60 * 60 * 1000);
 
 // Payment initiation/verification/refund and webhook ingress. Webhooks are

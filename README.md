@@ -22,6 +22,14 @@ Other parts of the product:
   garden plan. AI image generation is built but needs provider keys; without
   them the API answers `503 AI_NOT_CONFIGURED` and the UI shows an honest
   notice.
+- **AI plant assistant**: a chat assistant that answers plant-care questions
+  from a curated knowledge base (retrieval-augmented generation) and looks up
+  live product, price, stock and payment information, plus a signed-in user's
+  own orders, through read-only tools. It uses Groq models with a fallback,
+  local embeddings and pgvector. Without `GROQ_API_KEY` the endpoint answers
+  `AI_NOT_CONFIGURED`. Design: [docs/AI_AGENT.md](docs/AI_AGENT.md). The
+  knowledge base currently holds the plant-care documents only; policy
+  documents are not ingested yet.
 - **Money rules** are enforced on the server: delivery fee, free-delivery
   threshold, order discount, installation fee and a per-vendor commission
   calculated on item value. Ledger entries are immutable and payouts are
@@ -47,7 +55,47 @@ in the documents below.
 |---|---|
 | [NIVA_PRD.md](NIVA_PRD.md) | Product requirements: users, features and their status, business rules, KPIs, risks, roadmap |
 | [NIVA_Presentation.pdf](NIVA_Presentation.pdf) | 12-slide product overview (PowerPoint copy: [NIVA_Presentation.pptx](NIVA_Presentation.pptx)) |
+| [docs/AI_AGENT.md](docs/AI_AGENT.md) | AI assistant architecture, tools, safety limits and model routing |
+| [docs/NIVA-AI-EVALUATION-REPORT.md](docs/NIVA-AI-EVALUATION-REPORT.md) | How the assistant was evaluated, the results, and their limits (run locally, not against the live site) |
+| [docs/NIVA_AI_Agent_Walkthrough.pptx](docs/NIVA_AI_Agent_Walkthrough.pptx) | 9-slide technical walkthrough of the assistant |
 | [docs/](docs) | Deployment, Docker, storage, backup, security and route-map documentation |
+
+## AI plant assistant (agentic RAG)
+
+A chat assistant inside the app. It is an agent: for each question it decides
+whether to search the knowledge base, call a tool, or both, then writes an
+answer that the backend checks before the user sees it.
+
+| Part | What it does |
+|---|---|
+| **Retrieval (RAG)** | Plant-care documents are split into chunks, embedded locally with `bge-small-en-v1.5` (384 dimensions) and stored in a pgvector table, `knowledge_chunks`. Questions are matched by cosine similarity (score at least 0.6, top 4). |
+| **Tools (read-only)** | `search_knowledge_base`, `search_products`, `get_product_details`, `check_product_stock`, `get_product_price`, `get_payment_options` and, for signed-in users only, `get_my_orders`. No tool can change data and the model gets no SQL access. |
+| **Models** | Groq `qwen/qwen3.8-27b`, with `openai/gpt-oss-120b` as a fallback for rate limits, timeouts and server errors. |
+| **Answer checks** | A claim verifier compares prices, ratings and seller names with tool results; product answers are completed from tool data; product links are built by the backend. |
+
+Safety: the user identity comes from the verified session, never from the
+model; a request is limited to 6 model steps and 6 tool calls; input sizes are
+capped; the endpoint is rate limited (30 messages per 10 minutes per account
+or IP). Optional Langfuse tracing hashes user ids and is off unless both keys
+are set.
+
+Setup in short: set `GROQ_API_KEY` in `backend/.env`, create the table with
+`node database/migrations/migrate-knowledge-base.mjs` (needs the pgvector
+extension), then ingest the knowledge documents. Without a key the endpoint
+answers `503 AI_NOT_CONFIGURED`. The knowledge base currently holds the five
+plant-care documents; policy documents (payments, returns, shipping,
+cancellation) are not ingested until the policy review is signed off, so those
+questions are directed to support.
+
+Evidence, not claims: the evaluation ran locally against a disposable database
+(tool cases 46/46, security checks 63/63, retrieval Hit@4 39/40, MRR 0.883,
+workflow scenarios 10/10, plus an LLM judge compared with one human reviewer).
+These are separate measures on finite test sets, not an accuracy guarantee, and
+they were not run against the live site. Details, method and limits:
+[docs/NIVA-AI-EVALUATION-REPORT.md](docs/NIVA-AI-EVALUATION-REPORT.md).
+Design: [docs/AI_AGENT.md](docs/AI_AGENT.md). The ingestion script, knowledge
+documents and evaluation scripts are kept in the development workspace and are
+not in this repository yet.
 
 ## Tech stack
 
@@ -56,6 +104,7 @@ in the documents below.
 | Frontend | React 19, Vite, hash routing, React Context |
 | Backend | Node.js 22, Express 5, ES modules |
 | Database | PostgreSQL 14+ (`pg` pool); ordered migrations with a checksum ledger |
+| AI assistant | Groq (`qwen/qwen3.8-27b`, fallback `openai/gpt-oss-120b`), local `bge-small-en-v1.5` embeddings, pgvector, optional Langfuse tracing |
 | Realtime | Socket.IO on the same HTTP server as the API |
 | Auth | bcrypt password hashing, HS256 JWTs, server-side token revocation |
 | Storage | Local filesystem in development; private S3-compatible bucket in production |
@@ -81,223 +130,3 @@ niva/
 ├── NIVA_PRD.md          product requirements document
 └── package.json         npm workspaces (frontend, backend)
 ```
-
-## Architecture
-
-```text
-Development
-  Browser → Vite :5173
-    /api/*  /uploads/*  /socket.io  → proxy → Express :4000
-
-Docker Compose
-  Browser → Nginx :8080 → React build
-    /api/*  /uploads/*  /socket.io/*  /health → backend:4000 → PostgreSQL (private network)
-
-Production (Render)
-  Browser → one HTTPS origin → Express
-    /api/*       API
-    /uploads/*   Express → private S3 bucket
-    /socket.io   Socket.IO
-    /*           frontend/dist served by Express
-  Express → managed PostgreSQL through DATABASE_URL
-```
-
-The application does not run migrations at startup. Migrations are an explicit
-operator action.
-
-## Getting started
-
-Requirements: Node.js 22 and npm. Docker is optional.
-
-### Option 1: zero-setup (embedded PostgreSQL)
-
-Uses an embedded PostgreSQL cluster in `backend/.pgdata` (gitignored).
-
-```bash
-npm install
-
-# API + embedded database
-cd backend
-npm start
-
-# optional: demo data (development only)
-npm run seed
-
-# in a second terminal, from the repository root
-npm run dev
-```
-
-| Service | URL |
-|---|---|
-| Frontend | http://localhost:5173 |
-| API | http://localhost:4000 |
-| Health check | http://localhost:4000/health |
-
-Embedded mode is for development only. It does not install the production
-migration ledger.
-
-### Option 2: external PostgreSQL
-
-Copy `backend/.env.example` to `backend/.env` and set at least:
-
-```dotenv
-DATABASE_URL=postgres://user:password@host:5432/niva
-JWT_SECRET=<output of: openssl rand -hex 32>
-NODE_ENV=development
-PORT=4000
-```
-
-```bash
-cd backend
-npm run db:migrate:status
-npm run db:migrate -- --dry-run
-npm run db:migrate
-npm run db:migrate:verify
-npm run start:external-db
-```
-
-Never run `apply-schema` against an existing database, and never run seeds
-against production.
-
-### Option 3: Docker Compose
-
-```bash
-cp .env.example .env     # then set POSTGRES_PASSWORD and JWT_SECRET
-docker compose up --build
-```
-
-Open http://localhost:8080. Only the frontend is published (on loopback);
-the backend and database stay on the private Docker network.
-
-```bash
-docker compose down        # keeps database and upload volumes
-docker compose down -v     # DESTROYS local database and upload data
-```
-
-Details: [docs/DOCKER.md](docs/DOCKER.md).
-
-## Configuration
-
-| File | Purpose |
-|---|---|
-| `.env` (repo root) | Docker Compose only: `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD`, `JWT_SECRET`, `APP_ORIGIN` |
-| `backend/.env` | API configuration; the full list is in `backend/.env.example` |
-| `VITE_API_URL` | Frontend API origin; leave empty for the Vite proxy and Compose, set only for a split-origin deployment |
-
-Main backend variable groups: database (`DATABASE_URL`, `DATABASE_SSL`, pool
-and timeouts), runtime (`NODE_ENV`, `PORT`), auth (`JWT_SECRET`,
-`JWT_EXPIRES_IN`), network (`ALLOWED_ORIGIN`, `TRUST_PROXY_HOPS`), payments,
-email, storage (`STORAGE_DRIVER`, `S3_*`), rate limits and optional AI keys.
-
-Real `.env` files are gitignored. Never commit secrets.
-
-### Payments, email, storage and AI
-
-- `PAYMENTS_LIVE=false` is the default. Cash on delivery works independently.
-  To enable Razorpay, set `PAYMENT_PROVIDER=razorpay` with the server-side
-  `RAZORPAY_*` keys and `APP_PUBLIC_URL`; the API refuses to boot with an
-  incomplete live configuration. Keys never go to the frontend.
-- `EMAIL_PROVIDER=disabled` is the default. Password-reset and verification
-  links are created but not delivered until Resend is configured.
-- Development stores uploads locally. Production should use
-  `STORAGE_DRIVER=s3` with a **private** bucket; images are streamed through
-  the API. See [docs/STORAGE.md](docs/STORAGE.md).
-- AI garden generation needs `HF_TOKEN` or `LEONARDO_API_KEY`, server-side only.
-
-### Accounts
-
-- Public signup always creates a `customer`; role fields in the request are
-  ignored. There is no default administrator.
-- Create an admin deliberately (the script prompts for the password):
-
-  ```bash
-  cd backend
-  node scripts/create-admin.mjs admin@example.com --create
-  ```
-
-- Demo vendor and reviewer accounts are off by default and need a shell opt-in
-  on a local or demo database only:
-
-  ```bash
-  cd backend
-  ENABLE_DEMO_ACCOUNTS=true DEMO_ACCOUNT_PASSWORD='<at least 8 characters>' npm run seed
-  ```
-
-  `NODE_ENV=production` refuses demo-account creation.
-
-## Database migrations
-
-Registry `database/migrations/registry.mjs`, runner
-`database/migrations/runner.mjs`, ledger table `public.schema_migrations`.
-Run from `backend/`:
-
-```bash
-npm run db:migrate:status
-npm run db:migrate -- --dry-run
-npm run db:migrate
-npm run db:migrate:verify
-npm run db:migrate:test
-```
-
-The runner applies pending migrations in order, skips applied ones, refuses
-checksum drift, records only successful runs, and never resets, truncates or
-drops data.
-
-## Testing
-
-Run tests against disposable databases, never the development database.
-
-```bash
-npm run build                                  # frontend production build
-npm run lint                                   # frontend lint
-npm run test:e2e-safety                        # database-safety guards
-bash backend/test/run-isolated.sh              # backend suites on a throwaway niva_test_* database
-(cd backend && npm run db:migrate:test)        # migration runner self-test
-npm run test:browser                           # Playwright browser suite
-```
-
-`npm test` runs the registered backend suites against the configured database.
-CI is defined in `.github/workflows/ci.yml`. Results are not recorded in this
-README; run the commands in your own environment.
-
-## Deployment
-
-Production is a single-origin Docker web service on Render, described by
-`render.yaml`. Auto-deploy is off, so deploys are deliberate.
-
-1. Provision PostgreSQL and a private object-storage bucket.
-2. Take and verify a backup before any migration.
-3. Run migrations explicitly against the production database.
-4. Create the first admin.
-5. Set environment variables, including an exact `ALLOWED_ORIGIN` and
-   `TRUST_PROXY_HOPS=1`.
-6. Deploy, then verify `/health`, sign-in, catalog, uploads, a cash-on-delivery
-   checkout, vendor order updates and admin access.
-
-Guides: [Render](docs/NIVA-RENDER-DEPLOYMENT.md),
-[database](docs/NIVA-DATABASE-DEPLOYMENT.md),
-[runbook](docs/DEPLOYMENT-RUNBOOK.md),
-[backup and restore](docs/NIVA-BACKUP-RESTORE.md),
-[rollback](docs/NIVA-ROLLBACK-GUIDE.md),
-[Vercel split frontend](docs/NIVA-VERCEL-DEPLOYMENT.md).
-
-## Security notes
-
-- Production startup fails closed on missing or unsafe configuration.
-- CORS uses an exact origin allow-list in production; wildcards are rejected.
-- JWTs are revocable through `users.token_version`. The frontend keeps its JWT
-  in `localStorage`; CSP mitigates script injection, but httpOnly cookies would
-  need a separate auth change.
-- Rate limits and Socket.IO rooms are in memory, so run a single backend
-  instance until a shared limiter and Socket.IO adapter are added.
-- Back up the database and uploads separately; a database backup does not
-  include image files.
-- Never commit `.env` files, dumps, `.pgdata`, uploads, backups or keys.
-  See [docs/NIVA-SECURITY-AUDIT.md](docs/NIVA-SECURITY-AUDIT.md).
-
-## Further documentation
-
-[Docker](docs/DOCKER.md) ·
-[Route map](docs/ROUTE_MAP.md) ·
-[Production environment checklist](docs/NIVA-PRODUCTION-ENVIRONMENT-CHECKLIST.md) ·
-[Product documentation](docs/product/README.md)
